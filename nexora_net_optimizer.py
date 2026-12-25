@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import zlib
+import shutil
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -27,7 +28,31 @@ if getattr(sys, "frozen", False):
 else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-DB_PATH = os.path.join(BASE_DIR, "nexora_users.db")
+USER_DATA_DIR = os.path.join(
+    os.environ.get("LOCALAPPDATA") or str(Path.home()),
+    "NexoraPro",
+)
+os.makedirs(USER_DATA_DIR, exist_ok=True)
+LEGACY_DB_PATH = os.path.join(BASE_DIR, "nexora_users.db")
+DB_PATH = os.path.join(USER_DATA_DIR, "nexora_users.db")
+
+
+def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
+    """Keep user data outside the install directory and migrate legacy portable data once."""
+    os.makedirs(user_data_dir, exist_ok=True)
+    target = os.path.join(user_data_dir, "nexora_users.db")
+    legacy = os.path.join(base_dir, "nexora_users.db")
+    if not os.path.exists(target) and os.path.isfile(legacy):
+        try:
+            shutil.copy2(legacy, target)
+            logging.info("Migrated legacy user database into per-user application data")
+        except OSError:
+            logging.exception("Could not migrate legacy database; falling back to legacy path")
+            return legacy
+    return target
+
+
+DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
 APP_VERSION = "1.0.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -65,6 +90,7 @@ def _version_tuple(value):
 
 def find_smtp_config():
     candidates = [
+        os.path.join(USER_DATA_DIR, "nexora_smtp.json"),
         os.path.join(BASE_DIR, "nexora_smtp.json"),
         os.path.join(os.getcwd(), "nexora_smtp.json"),
     ]
@@ -993,7 +1019,7 @@ HTML_UI = r"""<!DOCTYPE html>
       const result = await window.pywebview.api.download_update();
       notify(result.msg, !result.ok);
       if (result.ok) document.getElementById("updateStatus").textContent =
-        "فایل نسخه " + result.version + " در پوشه Downloads ذخیره شد؛ برای جایگزینی، برنامه را ببندید و فایل را اجرا کنید.";
+        "نسخه " + result.version + (result.installer ? " · نصاب در Downloads ذخیره شد؛ برنامه را ببند و Setup را اجرا کن." : " · فایل در Downloads ذخیره شد.");
     } catch (e) {
       notify("دانلود به‌روزرسانی ناموفق بود", true);
     } finally {
@@ -1048,15 +1074,23 @@ class Api:
             current = APP_VERSION.lstrip("vV")
             if not latest:
                 raise ValueError("Release tag is missing")
-            exe_asset = next((a for a in release.get("assets", []) if a.get("name") == "NexoraPro.exe"), None)
-            sha_asset = next((a for a in release.get("assets", []) if a.get("name") == "NexoraPro.exe.sha256"), None)
+            assets = {a.get("name"): a for a in release.get("assets", [])}
+            setup_available = bool(
+                assets.get("NexoraPro-Setup.exe")
+                and assets.get("NexoraPro-Setup.exe.sha256")
+            )
+            portable_available = bool(
+                assets.get("NexoraPro.exe")
+                and assets.get("NexoraPro.exe.sha256")
+            )
             is_update = _version_tuple(latest) > _version_tuple(current)
             return {
                 "ok": True,
                 "current_version": current,
                 "latest_version": latest,
                 "is_update": is_update,
-                "download_available": bool(exe_asset and sha_asset),
+                "download_available": setup_available or portable_available,
+                "installer_available": setup_available,
                 "release_url": release.get("html_url", ""),
                 "notes": str(release.get("body", ""))[:3000],
                 "msg": "به‌روزرسانی بررسی شد",
@@ -1074,35 +1108,58 @@ class Api:
             release = self._latest_release()
             version = str(release.get("tag_name", "")).strip().lstrip("vV")
             assets = {a.get("name"): a for a in release.get("assets", [])}
-            exe_asset = assets.get("NexoraPro.exe")
-            sha_asset = assets.get("NexoraPro.exe.sha256")
-            if not exe_asset or not sha_asset:
-                return {"ok": False, "msg": "فایل نصب یا امضای SHA-256 در نسخه منتشرشده وجود ندارد"}
+
+            installer_mode = bool(
+                assets.get("NexoraPro-Setup.exe")
+                and assets.get("NexoraPro-Setup.exe.sha256")
+            )
+            if installer_mode:
+                app_asset = assets["NexoraPro-Setup.exe"]
+                sha_asset = assets["NexoraPro-Setup.exe.sha256"]
+                output_name = f"NexoraPro-Setup-v{version}.exe"
+            else:
+                app_asset = assets.get("NexoraPro.exe")
+                sha_asset = assets.get("NexoraPro.exe.sha256")
+                output_name = f"NexoraPro-v{version}.exe"
+
+            if not app_asset or not sha_asset:
+                return {"ok": False, "msg": "فایل نصب و امضای SHA-256 در نسخه منتشرشده وجود ندارد"}
 
             prefix = f"https://github.com/{GITHUB_REPO}/releases/download/"
-            exe_url = str(exe_asset.get("browser_download_url", ""))
+            app_url = str(app_asset.get("browser_download_url", ""))
             sha_url = str(sha_asset.get("browser_download_url", ""))
-            if not exe_url.startswith(prefix) or not sha_url.startswith(prefix):
+            if not app_url.startswith(prefix) or not sha_url.startswith(prefix):
                 return {"ok": False, "msg": "نشانی دانلود معتبر نیست"}
 
             headers = {"User-Agent": "NexoraPro-Updater"}
             with urllib.request.urlopen(urllib.request.Request(sha_url, headers=headers), timeout=15) as response:
                 sha_text = response.read(4096).decode("utf-8", errors="replace")
-            expected_match = re.search(r"\b([a-fA-F0-9]{64})\b", sha_text)
+            expected_match = re.search(r"\\b([a-fA-F0-9]{64})\\b", sha_text)
             if not expected_match:
                 return {"ok": False, "msg": "فایل صحت‌سنجی SHA-256 معتبر نیست"}
             expected_hash = expected_match.group(1).lower()
 
             downloads = Path.home() / "Downloads"
             downloads.mkdir(parents=True, exist_ok=True)
-            target_path = downloads / f"NexoraPro_v{version}.exe"
-            with urllib.request.urlopen(urllib.request.Request(exe_url, headers=headers), timeout=30) as response:
+            target_path = downloads / output_name
+            with urllib.request.urlopen(urllib.request.Request(app_url, headers=headers), timeout=60) as response:
                 payload = response.read()
             actual_hash = hashlib.sha256(payload).hexdigest()
             if actual_hash.lower() != expected_hash:
                 return {"ok": False, "msg": "تطبیق SHA-256 ناموفق بود؛ فایل اجرا نشد و حذف شد"}
             target_path.write_bytes(payload)
-            return {"ok": True, "version": version, "path": str(target_path), "msg": f"نسخه {version} دانلود و صحت‌سنجی شد؛ فایل در پوشه Downloads قرار گرفت"}
+
+            if installer_mode:
+                msg = f"نصاب نسخه {version} دانلود و صحت‌سنجی شد؛ برنامه را ببندید و فایل Setup را اجرا کنید"
+            else:
+                msg = f"نسخه قابل‌حمل {version} دانلود و صحت‌سنجی شد"
+            return {
+                "ok": True,
+                "version": version,
+                "path": str(target_path),
+                "installer": installer_mode,
+                "msg": msg,
+            }
         except Exception as exc:
             logging.exception("Update download failed")
             if target_path and target_path.exists():
