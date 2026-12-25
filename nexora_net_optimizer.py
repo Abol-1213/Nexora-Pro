@@ -1120,6 +1120,7 @@ class Api:
         return rows
 
     def scan_vip(self):
+        servers = VIP_SERVERS
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
             rows = [{**s, **ping_ip(s["primary"], 5)} for s in ex.map(lambda x: x, servers)]
         rows.sort(key=lambda x: x["score"])
