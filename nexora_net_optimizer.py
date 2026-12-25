@@ -271,7 +271,7 @@ def get_game_art_uri(key: str) -> str:
     remote_art = {
         "cs2": "https://img.nvidiagrid.net/apps/100884811/ZZ/KEY_ART_01_511b71f8-31e3-49fc-9b92-3d22e51f2ea3.jpg",
         "valorant": "https://s3.eu-west-3.amazonaws.com/dexertoes-assets-production-7d0f29e6/uploads/2020/04/16172911/tier-list-agentes-valorant.jpg?w=1200",
-        "cod": "https://xboxwire.thesourcemediaassets.com/sites/5/Black-Ops-7-MULTIPLAYER-OVERVIEW-TOUT-8c24bfa308bd7f7ca955.jpg",
+        "cod": "https://cdn.cloudflare.steamstatic.com/steam/apps/1938090/header.jpg",
         "general": "https://store.cloudflare.steamstatic.com/public/shared/images/header/logo_steam.svg",
     }
     if key in remote_art:
@@ -559,7 +559,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .about-grid .stat-tile {display:grid;gap:8px;}
   .about-grid span {font-size:11px;color:var(--muted);}
   .about-note {font-size:11px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;}
-  .custom-titlebar {height:42px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 8px;background:linear-gradient(90deg,#090a0d,#17130a,#090a0d);border-bottom:1px solid rgba(250,204,21,.24);color:#f8e6a0;-webkit-app-region:drag;user-select:none;}
+  .custom-titlebar {position:fixed;top:0;left:0;right:0;z-index:1000;height:42px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 8px;background:linear-gradient(90deg,#090a0d,#17130a,#090a0d);border-bottom:1px solid rgba(250,204,21,.24);color:#f8e6a0;-webkit-app-region:drag;user-select:none;}
   .custom-titlebar .window-actions {display:flex;gap:6px;-webkit-app-region:no-drag;}
   .window-action {width:34px;height:28px;border:1px solid rgba(250,204,21,.12);border-radius:7px;background:rgba(255,255,255,.045);color:#f5d56b;cursor:pointer;font-size:15px;}
   .window-action:hover {background:rgba(250,204,21,.16);}
@@ -592,7 +592,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .toast.err { border-color: var(--err); color: #fecaca; }
 
   .sidebar {
-    width: 224px; background: rgba(13, 16, 23, 0.94);
+    margin-top:42px;height:calc(100vh - 42px);width: 224px; background: rgba(13, 16, 23, 0.94);
     border-left: 1px solid var(--line); backdrop-filter: blur(14px);
     padding: 16px 12px; display: flex; flex-direction: column; gap: 6px;
   }
@@ -618,7 +618,7 @@ HTML_UI = r"""<!DOCTYPE html>
     border-radius: 12px; padding: 10px 12px; font-size: 12px; color: var(--muted);
   }
 
-  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width:0; }
+  .main { margin-top:42px;height:calc(100vh - 42px);flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width:0; }
   .top {
     padding: 12px 22px; border-bottom: 1px solid var(--line);
     display: flex; justify-content: space-between; align-items: center;
@@ -1078,7 +1078,9 @@ HTML_UI = r"""<!DOCTYPE html>
     const g = gamesMeta[key];
     if (!g) return;
     document.getElementById("selectedGameLabel").textContent = g.title;
-    document.getElementById("gameHeroImg").src = g.art;
+    const hero = document.getElementById("gameHeroImg");
+    hero.onerror = async () => { hero.onerror = null; hero.src = await window.pywebview.api.game_art_fallback(key); };
+    hero.src = g.art;
     document.getElementById("gameHeroTag").textContent = g.tag;
     document.getElementById("gameHeroTitle").textContent = g.title;
     document.getElementById("serverCount").textContent = g.count;
@@ -1111,6 +1113,7 @@ HTML_UI = r"""<!DOCTYPE html>
       const img = document.createElement("img");
       img.src = g.art;
       img.alt = "";
+      img.onerror = async () => { img.onerror = null; img.src = await window.pywebview.api.game_art_fallback(key); };
       const label = document.createElement("span");
       label.textContent = g.title;
       btn.append(img, label);
@@ -1350,6 +1353,11 @@ class Api:
         if self.window:
             self.window.destroy()
         return True
+
+    def game_art_fallback(self, key):
+        fallbacks = {"cs2": ("cs2.svg",), "valorant": ("valorant.svg",), "cod": ("cod.svg",), "general": ("general.svg",)}
+        path = find_asset_path(fallbacks.get(str(key), ()))
+        return read_file_data_uri(path) if path else make_solid_png_uri(40, 46, 62)
 
     def state(self):
         games_meta = {
