@@ -1,6 +1,9 @@
 name: Build and publish Windows release
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
@@ -96,7 +99,7 @@ jobs:
           retention-days: 30
 
       - name: Publish stable release from main
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.app_version.outputs.version }}
