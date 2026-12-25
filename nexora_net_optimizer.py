@@ -1446,9 +1446,6 @@ try {{
                                  message=f"به‌روزرسانی انجام نشد ({type(exc).__name__})",
                                  version=UPDATE_PROGRESS.get("version", ""))
 
-    def get_update_progress(self):
-        return _get_update_progress()
-
     def scan_game(self, key):
         servers = GAME_DNS.get(key, GAME_DNS["cs2"])["servers"]
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
