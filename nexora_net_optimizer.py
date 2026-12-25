@@ -158,7 +158,7 @@ def find_smtp_config():
     return None
 
 
-def load_smtp_config()
+def load_smtp_config():
     cfg_path = find_smtp_config()
     if cfg_path:
         with open(cfg_path, "r", encoding="utf-8") as f:
