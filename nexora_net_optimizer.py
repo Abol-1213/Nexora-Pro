@@ -135,6 +135,7 @@ def read_file_data_uri(path: str) -> str:
 def find_asset_path(names) -> str:
     search_dirs = [BASE_DIR, os.path.join(BASE_DIR, "assets")]
     if hasattr(sys, "_MEIPASS"):
+        search_dirs.insert(0, os.path.join(sys._MEIPASS, "assets"))
         search_dirs.insert(0, sys._MEIPASS)
     search_dirs.append("D:\\")
     for d in search_dirs:
