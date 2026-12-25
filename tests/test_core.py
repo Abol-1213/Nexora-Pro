@@ -109,10 +109,12 @@ class CoreTests(unittest.TestCase):
             with zipfile.ZipFile(archive_path, "w") as archive:
                 archive.writestr("dist/nexora_smtp.json", json.dumps(config))
             user_data = home / "AppData" / "NexoraPro"
-            with patch.object(app.Path, "home", return_value=home), \\
-                 patch.object(app, "USER_DATA_DIR", str(user_data)), \\
-                 patch.object(app, "BASE_DIR", str(home / "Programs" / "NexoraPro")), \\
-                 patch("os.getcwd", return_value=str(home / "Programs")):
+            with (
+                patch.object(app.Path, "home", return_value=home),
+                patch.object(app, "USER_DATA_DIR", str(user_data)),
+                patch.object(app, "BASE_DIR", str(home / "Programs" / "NexoraPro")),
+                patch("os.getcwd", return_value=str(home / "Programs")),
+            ):
                 path = app.find_smtp_config()
             self.assertEqual(Path(path), user_data / "nexora_smtp.json")
             with open(path, "r", encoding="utf-8") as file:
