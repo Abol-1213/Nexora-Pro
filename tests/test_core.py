@@ -96,6 +96,24 @@ class CoreTests(unittest.TestCase):
         self.assertIn("--uac-admin", workflow)
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
         self.assertIn("PrivilegesRequired=admin", installer)
+    def test_dashboard_has_about_page_and_custom_titlebar(self):
+        html = app.HTML_UI
+        self.assertIn('id="tab-about"', html)
+        self.assertIn('id="titlebarLogo"', html)
+        self.assertIn('minimize_window()', html)
+        self.assertIn('close_window()', html)
+
+    def test_home_dashboard_has_no_vip_promotion_panel(self):
+        html = app.HTML_UI
+        games = html[html.index('id="tab-games"'):html.index('id="tab-vip"')]
+        self.assertNotIn('dashboard-vip-card', games)
+        self.assertNotIn('NEXORA PREMIUM', games)
+
+    def test_game_scan_message_is_professional(self):
+        html = app.HTML_UI
+        self.assertNotIn('این تست مسیر واقعی بازی را اندازه‌گیری نمی‌کند', html)
+        self.assertIn('در حال بررسی کیفیت پاسخ سرورهای منتخب', html)
+
     def test_settings_hides_internal_maintenance_details(self):
         html = app.HTML_UI
         self.assertNotIn("اطلاعات و راهنما", html)
