@@ -54,7 +54,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -1281,7 +1281,7 @@ class Api:
             headers = {"User-Agent": "NexoraPro-Updater"}
             with urllib.request.urlopen(urllib.request.Request(sha_url, headers=headers), timeout=15) as response:
                 sha_text = response.read(4096).decode("utf-8", errors="replace")
-            expected_match = re.search(r"\\b([a-fA-F0-9]{64})\\b", sha_text)
+            expected_match = re.search(r"\b([a-fA-F0-9]{64})\b", sha_text)
             if not expected_match:
                 return {"ok": False, "msg": "فایل صحت‌سنجی SHA-256 معتبر نیست"}
             expected_hash = expected_match.group(1).lower()
