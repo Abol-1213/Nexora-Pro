@@ -1656,6 +1656,11 @@ def activate_existing_window(title: str) -> bool:
     if sys.platform != "win32":
         return False
     user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.IsIconic.argtypes = [ctypes.c_void_p]
+    user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
     SW_RESTORE = 9
     for _ in range(30):
         hwnd = user32.FindWindowW(None, title)
@@ -1676,6 +1681,9 @@ def acquire_single_instance(title: str) -> bool:
     if sys.platform != "win32":
         return True
     kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
     ERROR_ALREADY_EXISTS = 183
     mutex = kernel32.CreateMutexW(None, False, "Local\\NexoraPro_SingleInstance_105")
     if not mutex:
