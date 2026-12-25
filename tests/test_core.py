@@ -80,6 +80,39 @@ class CoreTests(unittest.TestCase):
             self.assertIn(key, art_function)
         self.assertIn("cs2.svg", art_function)
         self.assertLess(art_function.index("cs2.jpg"), art_function.index("cs2.svg"))
+        self.assertIn("remote_art", art_function)
+        self.assertIn("img.nvidiagrid.net", art_function)
+
+    def test_single_instance_guard_is_present(self):
+        import inspect
+        self.assertIn("CreateMutexW", inspect.getsource(app.acquire_single_instance))
+        self.assertIn("activate_existing_window", inspect.getsource(app.acquire_single_instance))
+        self.assertIn("SetForegroundWindow", inspect.getsource(app.activate_existing_window))
+
+    def test_admin_elevation_is_requested_in_windows_build(self):
+        import inspect
+        self.assertIn("ShellExecuteW", inspect.getsource(app.ensure_admin))
+        workflow = (ROOT / ".github" / "workflows" / "release-windows.yml").read_text(encoding="utf-8")
+        self.assertIn("--uac-admin", workflow)
+        installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
+        self.assertIn("PrivilegesRequired=admin", installer)
+    def test_dashboard_has_about_page_and_custom_titlebar(self):
+        html = app.HTML_UI
+        self.assertIn('id="tab-about"', html)
+        self.assertIn('id="titlebarLogo"', html)
+        self.assertIn('minimize_window()', html)
+        self.assertIn('close_window()', html)
+
+    def test_home_dashboard_has_no_vip_promotion_panel(self):
+        html = app.HTML_UI
+        games = html[html.index('id="tab-games"'):html.index('id="tab-settings"')]
+        self.assertNotIn('dashboard-vip-card', games)
+        self.assertNotIn('NEXORA PREMIUM', games)
+
+    def test_game_scan_message_is_professional(self):
+        html = app.HTML_UI
+        self.assertNotIn('این تست مسیر واقعی بازی را اندازه‌گیری نمی‌کند', html)
+        self.assertIn('در حال بررسی کیفیت پاسخ سرورهای منتخب', html)
 
     def test_settings_hides_internal_maintenance_details(self):
         html = app.HTML_UI
@@ -88,12 +121,20 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn("NEXORA PRO CONTROL CENTER", html)
         self.assertNotIn("GitHub", html)
 
-    def test_vip_ui_does_not_claim_private_nexora_nodes(self):
+    def test_account_and_email_verification_ui_are_removed(self):
         html = app.HTML_UI
-        self.assertIn("پروفایل‌های تکمیلی DNS", html)
-        self.assertIn("پاسخ ICMP", html)
-        self.assertNotIn("نودهای اختصاصی", html)
-        self.assertNotIn("VIP RADAR", html)
+        for marker in ('حساب کاربری', 'ثبت‌نام و ارسال کد', 'کد تایید ۶ رقمی',
+                       'ارسال مجدد کد تایید', 'id="tab-account"', 'id="accEmail"',
+                       'function signupAcc', 'function loginAcc', 'function verifyAcc'):
+            self.assertNotIn(marker, html)
+
+    def test_account_dependent_vip_ui_is_hidden_until_central_auth_exists(self):
+        html = app.HTML_UI
+        self.assertNotIn('id="tab-vip"', html)
+        self.assertNotIn('data-title="VIP"', html)
+        self.assertIn('id="tab-games"', html)
+        self.assertIn('id="tab-settings"', html)
+        self.assertIn('id="tab-about"', html)
 
     def test_smtp_config_is_imported_from_legacy_dist_zip(self):
         import json
@@ -162,33 +203,10 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(row[:3], ("legacy@example.com", 1, 1))
             self.assertEqual(row[3:], (0, 0.0))
 
-    def test_otp_requires_verification_for_login(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            app.DB_PATH = str(Path(temp_dir) / "users.db")
-            app.init_db()
-            api = object.__new__(app.Api)
-            issued = []
-            with patch.object(app, "send_otp_email", side_effect=lambda email, code: (issued.append(code) is None, "sent")):
-                result = api.signup("tester@example.com", "correct-horse")
-            self.assertTrue(result["ok"])
-            self.assertFalse(api.login("tester@example.com", "correct-horse")["ok"])
-            verified = api.verify_otp("tester@example.com", issued[0])
-            self.assertTrue(verified["ok"])
-            self.assertTrue(api.login("tester@example.com", "correct-horse")["ok"])
+    def test_legacy_account_api_endpoints_are_disabled(self):
+        for method in ("signup", "resend_otp", "verify_otp", "login", "activate_vip"):
+            self.assertFalse(hasattr(app.Api, method))
 
-    def test_otp_attempt_limit(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            app.DB_PATH = str(Path(temp_dir) / "users.db")
-            app.init_db()
-            api = object.__new__(app.Api)
-            issued = []
-            with patch.object(app, "send_otp_email", side_effect=lambda email, code: (issued.append(code) is None, "sent")):
-                api.signup("tester2@example.com", "correct-horse")
-            for _ in range(5):
-                self.assertFalse(api.verify_otp("tester2@example.com", "000000")["ok"])
-            limited = api.verify_otp("tester2@example.com", issued[0])
-            self.assertFalse(limited["ok"])
-            self.assertIn("تعداد تلاش", limited["msg"])
 
 
 if __name__ == "__main__":

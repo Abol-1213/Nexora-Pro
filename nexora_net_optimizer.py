@@ -56,7 +56,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.6"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -254,12 +254,12 @@ def get_logo_data_uri() -> str:
 
 
 def get_game_art_uri(key: str) -> str:
-    # Prefer real raster covers in WebView2; keep SVG artwork as an offline fallback.
+    # Prefer bundled raster covers; otherwise load real promotional artwork online.
     mapping = {
-        "cs2": ("cs2.jpg", "cs2.webp", "cs2.png", "cs2.svg"),
-        "valorant": ("valorant.jpg", "valorant.webp", "valorant.png", "valorant.svg"),
-        "cod": ("cod.jpg", "cod.webp", "cod.png", "cod.svg"),
-        "general": ("general.jpg", "general.webp", "general.png", "store.jpg", "store.png", "general.svg"),
+        "cs2": ("cs2.jpg", "cs2.webp", "cs2.png"),
+        "valorant": ("valorant.jpg", "valorant.webp", "valorant.png"),
+        "cod": ("cod.jpg", "cod.webp", "cod.png"),
+        "general": ("general.jpg", "general.webp", "general.png", "store.jpg", "store.png"),
     }
     p = find_asset_path(mapping.get(key, ()))
     if p:
@@ -267,15 +267,28 @@ def get_game_art_uri(key: str) -> str:
             return read_file_data_uri(p)
         except Exception:
             pass
-    colors = {
-        "cs2": (180, 130, 20),
-        "valorant": (190, 40, 75),
-        "cod": (28, 120, 88),
-        "general": (32, 96, 168),
-    }
-    r, g, b = colors.get(key, (40, 46, 62))
-    return make_solid_png_uri(r, g, b)
 
+    remote_art = {
+        "cs2": "https://img.nvidiagrid.net/apps/100884811/ZZ/KEY_ART_01_511b71f8-31e3-49fc-9b92-3d22e51f2ea3.jpg",
+        "valorant": "https://s3.eu-west-3.amazonaws.com/dexertoes-assets-production-7d0f29e6/uploads/2020/04/16172911/tier-list-agentes-valorant.jpg?w=1200",
+        "cod": "https://cdn.cloudflare.steamstatic.com/steam/apps/1938090/header.jpg",
+        "general": "https://store.cloudflare.steamstatic.com/public/shared/images/header/logo_steam.svg",
+    }
+    if key in remote_art:
+        return remote_art[key]
+
+    # Offline fallback if the machine has no network connection.
+    svg_fallbacks = {
+        "cs2": ("cs2.svg",), "valorant": ("valorant.svg",),
+        "cod": ("cod.svg",), "general": ("general.svg",),
+    }
+    fallback = find_asset_path(svg_fallbacks.get(key, ()))
+    if fallback:
+        try:
+            return read_file_data_uri(fallback)
+        except Exception:
+            pass
+    return make_solid_png_uri(40, 46, 62)
 
 def apply_windows_icon(title: str):
     if sys.platform != "win32":
@@ -498,8 +511,67 @@ HTML_UI = r"""<!DOCTYPE html>
     --err: #f87171;
   }
   * { box-sizing: border-box; font-family: "Vazirmatn", sans-serif; }
+  /* 1.0.5 premium dashboard polish */
+  body { direction: rtl; background-color:#07080c; }
+  .sidebar, .main { direction: rtl; }
+  .sidebar { width: 248px; padding: 22px 16px; background:linear-gradient(180deg,#090a0d 0%,#101116 100%); border-left:0; border-right:1px solid rgba(250,204,21,.15); }
+  .brand { min-height:90px; gap:14px; padding:4px 8px 20px; margin-bottom:12px; }
+  .logo-img { width:72px; height:72px; border-radius:15px; object-fit:contain; padding:3px; border:1px solid rgba(250,204,21,.55); box-shadow:0 0 26px rgba(250,204,21,.22); }
+  .nav { min-height:54px; padding:13px 16px; font-size:14px; border:1px solid transparent; }
+  .nav { display:flex; align-items:center; gap:12px; }
+  .nav-icon { display:inline-grid; place-items:center; width:27px; height:27px; border-radius:8px; color:var(--gold); background:rgba(250,204,21,.09); font-size:15px; }
+  .nav.active { background:linear-gradient(100deg,rgba(250,204,21,.18),rgba(250,204,21,.035)); border-color:rgba(250,204,21,.24); box-shadow:inset -3px 0 0 var(--gold),0 8px 24px rgba(0,0,0,.2); }
+  .top { min-height:62px; padding:14px 26px; background:rgba(8,9,13,.92); }
+  .body { padding:20px 26px 26px; background:linear-gradient(180deg,rgba(255,255,255,.012),transparent 40%); }
+  .hero-banner { height:205px; border-radius:18px; border-color:rgba(250,204,21,.42); box-shadow:0 18px 44px rgba(0,0,0,.48),0 0 28px rgba(250,204,21,.055); }
+  .hero-overlay { background:linear-gradient(90deg,rgba(5,6,9,.84),rgba(5,6,9,.12) 72%,rgba(5,6,9,.08)); padding:0 30px; }
+  .hero-title { font-size:27px; text-shadow:0 4px 20px #000; }
+  .card,.kpi { background:linear-gradient(145deg,rgba(23,25,32,.97),rgba(12,14,19,.97)); border-color:rgba(255,255,255,.105); box-shadow:0 12px 30px rgba(0,0,0,.2); }
+  .card { border-radius:17px; }
+  .kpi { border-radius:15px; padding:15px 17px; }
+  .kpi-val { font-size:18px; }
+  .btn { border-radius:12px; }
+  .btn-gold { background:linear-gradient(135deg,#ffe27a,#d99a08 55%,#facc15); }
+  #tab-games { grid-template-columns: minmax(245px, 292px) minmax(0,1fr); gap:14px; }
+  #tab-games > .hero-banner { grid-column:1 / -1; }
+  #tab-games > :not(.hero-banner):not(.dashboard-vip-card) { grid-column:1 / -1; min-width:0; }
+  .dashboard-vip-card { grid-column:1; grid-row:2 / span 4; align-self:stretch; min-height:100%; padding:24px 19px; display:flex; flex-direction:column; align-items:center; text-align:center; border-radius:18px; border:1px solid rgba(250,204,21,.58); background:radial-gradient(circle at 50% 0%,rgba(250,204,21,.20),transparent 42%),linear-gradient(155deg,#17140d,#090a0d 68%); box-shadow:0 16px 42px rgba(0,0,0,.4),inset 0 0 26px rgba(250,204,21,.035); }
+  .dashboard-vip-crown { font-size:42px; line-height:1; color:#ffdc70; text-shadow:0 0 24px rgba(250,204,21,.5); margin:5px 0 12px; }
+  .dashboard-vip-label { font-size:10px; font-weight:900; letter-spacing:2px; color:var(--gold); }
+  .dashboard-vip-title { font-size:20px; font-weight:950; color:#ffe08a; margin-top:7px; }
+  .dashboard-vip-card p { color:#cbd5e1; font-size:11px; line-height:2; margin:9px 0 13px; }
+  .dashboard-vip-card ul { list-style:none; padding:0; margin:0 0 18px; width:100%; display:grid; gap:12px; text-align:right; }
+  .dashboard-vip-card li { color:#e5e7eb; font-size:11px; }
+  .dashboard-vip-card li::before { content:"✓"; color:#111; background:var(--gold); border-radius:50%; width:19px; height:19px; display:inline-grid; place-items:center; margin-left:8px; font-weight:900; }
+  .dashboard-vip-card .btn { width:100%; margin-top:auto; }
+  .dashboard-vip-foot { color:#d5a92f; font-size:9px; font-weight:900; letter-spacing:1.4px; margin-top:17px; }
+  @media (max-width:1000px) { #tab-games {grid-template-columns:1fr;} #tab-games > .hero-banner,#tab-games > :not(.hero-banner):not(.dashboard-vip-card) {grid-column:1;} .dashboard-vip-card {grid-column:1;grid-row:auto;min-height:0;} }
+  .account-pill { background:linear-gradient(145deg,#191a1f,#0e0f13); border-color:rgba(250,204,21,.16); }
+  .about-card { max-width:860px; width:100%; margin:0 auto; display:grid; gap:18px; }
+  .about-brand {display:flex;align-items:center;gap:18px;}
+  .about-brand img {width:86px;height:86px;object-fit:contain;border-radius:18px;border:1px solid rgba(250,204,21,.4);padding:5px;background:#090a0d;box-shadow:0 0 28px rgba(250,204,21,.18);}
+  .about-title {font-size:24px;font-weight:950;letter-spacing:2px;color:#ffe08a;}
+  .about-subtitle {font-size:10px;letter-spacing:2px;color:var(--muted);}
+  .about-version {padding:12px 16px;border:1px solid var(--line);border-radius:12px;color:var(--muted);}
+  .about-version strong {color:var(--gold);margin-right:8px;}
+  .about-card p {color:#d1d5db;line-height:2;}
+  .about-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;}
+  .about-grid .stat-tile {display:grid;gap:8px;}
+  .about-grid span {font-size:11px;color:var(--muted);}
+  .about-note {font-size:11px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;}
+  .custom-titlebar {position:fixed;top:0;left:0;right:0;z-index:1000;height:42px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 8px;background:linear-gradient(90deg,#090a0d,#17130a,#090a0d);border-bottom:1px solid rgba(250,204,21,.24);color:#f8e6a0;-webkit-app-region:drag;user-select:none;}
+  .custom-titlebar .window-actions {display:flex;gap:6px;-webkit-app-region:no-drag;}
+  .window-action {width:34px;height:28px;border:1px solid rgba(250,204,21,.12);border-radius:7px;background:rgba(255,255,255,.045);color:#f5d56b;cursor:pointer;font-size:15px;}
+  .window-action:hover {background:rgba(250,204,21,.16);}
+  .window-action.close:hover {background:#9f2525;color:#fff;border-color:#c44;}
+  .titlebar-brand {font-size:12px;font-weight:900;letter-spacing:1.2px;display:flex;align-items:center;gap:9px;}
+  .titlebar-brand img {width:25px;height:25px;object-fit:contain;border-radius:6px;}
+  @media(max-width:720px){.about-grid{grid-template-columns:1fr;}}
+  .game-item img { width:78px; height:48px; object-fit:contain; background:#090b10; }
+  @media (max-width:900px) { .sidebar { width:205px; } .body { padding:14px; } .hero-banner {height:170px;} }
+  @media (max-width:680px) { .sidebar { width:160px; padding:10px 8px; } .nav {font-size:12px;min-height:46px;} .logo-img {width:44px;height:44px;} .top {padding:10px 12px;} }
   body {
-    margin: 0; height: 100vh; display: flex; color: var(--text); overflow: hidden;
+    margin: 0; height: 100vh; display: flex; flex-direction:row-reverse; color: var(--text); overflow: hidden;
     background:
       radial-gradient(circle at 86% 12%, rgba(250, 204, 21, 0.13), transparent 36%),
       radial-gradient(circle at 14% 88%, rgba(56, 189, 248, 0.08), transparent 40%),
@@ -520,7 +592,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .toast.err { border-color: var(--err); color: #fecaca; }
 
   .sidebar {
-    width: 224px; background: rgba(13, 16, 23, 0.94);
+    margin-top:42px;height:calc(100vh - 42px);width: 224px; background: rgba(13, 16, 23, 0.94);
     border-left: 1px solid var(--line); backdrop-filter: blur(14px);
     padding: 16px 12px; display: flex; flex-direction: column; gap: 6px;
   }
@@ -546,7 +618,7 @@ HTML_UI = r"""<!DOCTYPE html>
     border-radius: 12px; padding: 10px 12px; font-size: 12px; color: var(--muted);
   }
 
-  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .main { margin-top:42px;height:calc(100vh - 42px);flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width:0; }
   .top {
     padding: 12px 22px; border-bottom: 1px solid var(--line);
     display: flex; justify-content: space-between; align-items: center;
@@ -577,7 +649,7 @@ HTML_UI = r"""<!DOCTYPE html>
     background: #0d1017;
   }
   .hero-banner img {
-    width: 100%; height: 100%; object-fit: cover; object-position: center 22%;
+    width: 100%; height: 100%; object-fit: contain; object-position: center center; padding: 8px; background:rgba(5,7,11,.48);
     display: block; transition: transform .45s ease;
   }
   .hero-banner:hover img { transform: scale(1.02); }
@@ -621,7 +693,7 @@ HTML_UI = r"""<!DOCTYPE html>
     display: flex; align-items: center; gap: 10px; transition: .15s;
   }
   .game-item img {
-     width: 64px; height: 36px; border-radius: 7px; object-fit: cover;
+     width: 64px; height: 36px; border-radius: 7px; object-fit: contain;
      object-position: center center; flex-shrink: 0; background: #0d1017;
      border: 1px solid rgba(255,255,255,.08);
    }
@@ -764,7 +836,13 @@ HTML_UI = r"""<!DOCTYPE html>
 </head>
 <body>
   <div id="toast" class="toast"></div>
-
+  <div class="custom-titlebar">
+    <div class="titlebar-brand"><img id="titlebarLogo" alt=""> NEXORA PRO</div>
+    <div class="window-actions">
+      <button class="window-action" title="کوچک‌کردن" onclick="window.pywebview.api.minimize_window()">−</button>
+      <button class="window-action close" title="بستن" onclick="window.pywebview.api.close_window()">×</button>
+    </div>
+  </div>
   <aside class="sidebar">
     <div class="brand">
       <img id="appLogo" class="logo-img" alt="Nexora Pro">
@@ -773,11 +851,9 @@ HTML_UI = r"""<!DOCTYPE html>
         <div style="font-size:11px;color:var(--muted);">Game DNS Hub</div>
       </div>
     </div>
-    <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)">DNS بازی‌ها</button>
-    <button class="nav" data-title="VIP" onclick="openTab('vip', this)">VIP</button>
-    <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)">تنظیمات</button>
-    <button class="nav" data-title="حساب کاربری" onclick="openTab('account', this)">حساب کاربری</button>
-    <div class="account-pill" id="accPill">وضعیت: مهمان</div>
+    <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)"><span class="nav-icon">⌘</span> DNS بازی‌ها</button>
+    <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)"><span class="nav-icon">⚙</span> تنظیمات</button>
+    <button class="nav" data-title="درباره برنامه" onclick="openTab('about', this)"><span class="nav-icon">ⓘ</span> درباره برنامه</button>
   </aside>
 
   <section class="main">
@@ -805,6 +881,7 @@ HTML_UI = r"""<!DOCTYPE html>
           </div>
         </div>
 
+
         <div class="kpi-grid">
           <div class="kpi"><div class="kpi-label">بهترین پینگ</div><div class="kpi-val" id="kpiBest">--</div></div>
           <div class="kpi"><div class="kpi-label">میانگین جیتر</div><div class="kpi-val" id="kpiJitter">--</div></div>
@@ -829,7 +906,7 @@ HTML_UI = r"""<!DOCTYPE html>
         <div id="gameScanBar" class="scan-bar">
           <div style="display:flex;align-items:center;gap:12px;">
             <span class="radar"></span>
-            <span>در حال اندازه‌گیری پاسخ ICMP آدرس‌های انتخاب‌شده؛ این تست مسیر واقعی بازی را اندازه‌گیری نمی‌کند</span>
+            <span>در حال بررسی کیفیت پاسخ سرورهای منتخب</span>
           </div>
           <span style="font-size:11px;color:var(--text);opacity:.85;">LIVE SCAN</span>
         </div>
@@ -842,55 +919,6 @@ HTML_UI = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <div id="tab-vip" class="page">
-        <div id="vipGate" class="vip-shell">
-          <div class="card vip-gate-card">
-            <div class="vip-emblem" aria-hidden="true">VIP</div>
-            <div class="vip-copy">
-              <div class="vip-kicker">NEXORA · MEMBERSHIP</div>
-              <h2 class="vip-title">تجربهٔ پیشرفتهٔ Nexora</h2>
-              <p class="vip-description">با اشتراک VIP به ابزارهای تکمیلی سنجش DNS و بررسی دقیق‌تر کیفیت پاسخ دسترسی پیدا می‌کنید. برای فعال‌سازی، ابتدا با حساب تأییدشده وارد شوید.</p>
-              <div class="vip-feature-grid">
-                <div class="vip-feature"><strong>۶ پروفایل</strong><span>ارائه‌دهندگان شناخته‌شدهٔ DNS</span></div>
-                <div class="vip-feature"><strong>۵ درخواست</strong><span>سنجش ICMP برای هر آدرس</span></div>
-                <div class="vip-feature"><strong>۳ شاخص</strong><span>پینگ، جیتر و از دست‌رفتن بسته</span></div>
-              </div>
-              <div class="vip-activation">
-                <input id="vipKey" placeholder="کد اشتراک VIP" autocomplete="off">
-                <button class="btn btn-gold" onclick="unlockVip()">فعال‌سازی اشتراک</button>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div id="vipPanel" class="card vip-panel" style="display:none;">
-          <div class="vip-panel-head">
-            <div>
-              <div class="vip-kicker">NEXORA · VIP</div>
-              <div class="vip-panel-title">پروفایل‌های تکمیلی DNS</div>
-              <div class="vip-panel-subtitle">اندازه‌گیری پاسخ ICMP ارائه‌دهندگان DNS</div>
-            </div>
-            <span class="vip-active-pill">اشتراک فعال</span>
-            <button id="scanVipBtn" class="btn btn-gold" onclick="scanVip()">بررسی پروفایل‌ها</button>
-          </div>
-          <div class="vip-summary">
-            <div class="stat-tile"><div class="settings-label">پروفایل‌ها</div><div style="font-size:18px;font-weight:900;color:var(--gold);margin-top:4px;">۶</div></div>
-            <div class="stat-tile"><div class="settings-label">تعداد درخواست هر بررسی</div><div style="font-size:18px;font-weight:900;color:var(--gold);margin-top:4px;">۵</div></div>
-            <div class="stat-tile"><div class="settings-label">نوع سنجش</div><div style="font-size:18px;font-weight:900;color:var(--ok);margin-top:4px;">ICMP</div></div>
-          </div>
-          <div id="vipScanBar" class="scan-bar">
-            <div style="display:flex;align-items:center;gap:12px;">
-              <span class="radar"></span>
-              <span>در حال سنجش پاسخ آدرس‌های DNS</span>
-            </div>
-            <span style="font-size:11px;color:var(--text);opacity:.85;">LIVE CHECK</span>
-          </div>
-          <div class="vip-note">نتایج، پاسخ ICMP به آدرس DNS را نشان می‌دهند و تضمینی برای کاهش پینگ سرور بازی نیستند.</div>
-          <table>
-            <thead><tr><th>پروفایل DNS</th><th>میانگین پینگ</th><th>جیتر</th><th>از دست‌رفتن بسته</th><th>اعمال</th></tr></thead>
-            <tbody id="vipRows"><tr><td colspan="5" style="text-align:center;color:var(--muted);">برای شروع، بررسی پروفایل‌ها را انتخاب کنید</td></tr></tbody>
-          </table>
-        </div>
-      </div>
       <div id="tab-settings" class="page">
         <div class="settings-grid">
           <div class="card card-pad settings-main-card">
@@ -921,28 +949,17 @@ HTML_UI = r"""<!DOCTYPE html>
           </div>
         </div>
       </div>
-      <div id="tab-account" class="page">
-        <div class="full-grid">
-          <div class="card card-pad">
-            <div style="font-weight:900;font-size:16px;margin-bottom:14px;">حساب کاربری Nexora</div>
-            <input id="accEmail" placeholder="ایمیل">
-            <input id="accPass" type="password" placeholder="رمز عبور">
-            <div style="display:flex;gap:10px;margin-bottom:10px;">
-              <button class="btn btn-gold" style="flex:1;" onclick="loginAcc()">ورود</button>
-              <button class="btn" style="flex:1;" onclick="signupAcc()">ثبت‌نام و ارسال کد</button>
-            </div>
-            <div style="display:flex;gap:10px;margin-bottom:8px;">
-              <input id="accOtp" placeholder="کد تایید ۶ رقمی" style="margin-bottom:0;">
-              <button class="btn" onclick="verifyAcc()">تایید حساب</button>
-            </div>
-            <button class="btn" style="width:100%;font-size:12px;" onclick="resendOtp()">ارسال مجدد کد تایید</button>
+      <div id="tab-about" class="page">
+        <div class="card card-pad about-card">
+          <div class="about-brand"><img id="aboutLogo" alt="Nexora Pro"><div><div class="about-title">NEXORA PRO</div><div class="about-subtitle">GAME NETWORK COMPANION</div></div></div>
+          <div class="about-version">نسخه <strong id="aboutVersion">1.0.6</strong></div>
+          <p>نکسورا پرو ابزاری برای مدیریت تنظیمات DNS و سنجش پاسخ شبکه است.</p>
+          <div class="about-grid">
+            <div class="stat-tile"><strong>مدیریت DNS</strong><span>تنظیم و بازنشانی DNS کارت شبکه</span></div>
+            <div class="stat-tile"><strong>سنجش شبکه</strong><span>اندازه‌گیری پینگ، جیتر و packet loss</span></div>
+            <div class="stat-tile"><strong>پشتیبانی بازی‌ها</strong><span>مدیریت پروفایل‌های شبکه برای بازی‌های منتخب</span></div>
           </div>
-
-          <div class="card card-pad" style="display:grid;gap:10px;">
-            <div class="stat-tile"><div style="font-size:11px;color:var(--muted);">حساب فعال</div><div id="infoEmail" style="font-size:14px;font-weight:800;margin-top:2px;">مهمان</div></div>
-            <div class="stat-tile"><div style="font-size:11px;color:var(--muted);">وضعیت تایید</div><div id="infoVerified" style="font-size:14px;font-weight:800;color:var(--gold);margin-top:2px;">تایید نشده</div></div>
-            <div class="stat-tile"><div style="font-size:11px;color:var(--muted);">اشتراک VIP</div><div id="infoVip" style="font-size:14px;font-weight:800;color:var(--ok);margin-top:2px;">غیرفعال</div></div>
-          </div>
+          <div class="about-note">نتایج سنجش ICMP لزوماً معادل مسیر واقعی ترافیک بازی نیستند.</div>
         </div>
       </div>
     </div>
@@ -951,7 +968,6 @@ HTML_UI = r"""<!DOCTYPE html>
 <script>
   let gameKey = "cs2";
   let gamesMeta = {};
-  let user = null;
   let toastTimer = null;
   let updateChecked = false;
 
@@ -985,7 +1001,9 @@ HTML_UI = r"""<!DOCTYPE html>
     const g = gamesMeta[key];
     if (!g) return;
     document.getElementById("selectedGameLabel").textContent = g.title;
-    document.getElementById("gameHeroImg").src = g.art;
+    const hero = document.getElementById("gameHeroImg");
+    hero.onerror = async () => { hero.onerror = null; hero.src = await window.pywebview.api.game_art_fallback(key); };
+    hero.src = g.art;
     document.getElementById("gameHeroTag").textContent = g.tag;
     document.getElementById("gameHeroTitle").textContent = g.title;
     document.getElementById("serverCount").textContent = g.count;
@@ -1001,7 +1019,8 @@ HTML_UI = r"""<!DOCTYPE html>
   async function initUI() {
     const st = await window.pywebview.api.state();
     document.getElementById("connText").textContent = st.adapter;
-    if (st.logo) document.getElementById("appLogo").src = st.logo;
+    if (st.logo) { document.getElementById("appLogo").src = st.logo; document.getElementById("aboutLogo").src = st.logo; document.getElementById("titlebarLogo").src = st.logo; }
+    document.getElementById("aboutVersion").textContent = st.version || "1.0.5";
     if (st.version) {
       document.getElementById("currentVersion").textContent = st.version;
       document.getElementById("updateStatus").textContent = "نسخه فعلی " + st.version + " نصب شده است.";
@@ -1017,6 +1036,7 @@ HTML_UI = r"""<!DOCTYPE html>
       const img = document.createElement("img");
       img.src = g.art;
       img.alt = "";
+      img.onerror = async () => { img.onerror = null; img.src = await window.pywebview.api.game_art_fallback(key); };
       const label = document.createElement("span");
       label.textContent = g.title;
       btn.append(img, label);
@@ -1106,57 +1126,6 @@ HTML_UI = r"""<!DOCTYPE html>
     notify(r.msg, !r.ok);
   }
 
-  function syncAccount() {
-    const pill = document.getElementById("accPill");
-    const gate = document.getElementById("vipGate");
-    const panel = document.getElementById("vipPanel");
-    if (!user) {
-      pill.textContent = "وضعیت: مهمان";
-      document.getElementById("infoEmail").textContent = "مهمان";
-      document.getElementById("infoVerified").textContent = "تایید نشده";
-      document.getElementById("infoVip").textContent = "غیرفعال";
-      gate.style.display = "grid";
-      panel.style.display = "none";
-      return;
-    }
-    pill.textContent = `${user.email} | ${user.verified ? "تاییدشده" : "در انتظار تایید"}${user.vip ? " · VIP" : ""}`;
-    document.getElementById("infoEmail").textContent = user.email;
-    document.getElementById("infoVerified").textContent = user.verified ? "تایید شده" : "در انتظار تایید";
-    document.getElementById("infoVip").textContent = user.vip ? "فعال" : "غیرفعال";
-    const canVip = user.verified && user.vip;
-    gate.style.display = canVip ? "none" : "grid";
-    panel.style.display = canVip ? "block" : "none";
-  }
-
-  async function signupAcc() {
-    const r = await window.pywebview.api.signup(document.getElementById("accEmail").value.trim(), document.getElementById("accPass").value);
-    notify(r.msg, !r.ok);
-  }
-
-  async function resendOtp() {
-    const r = await window.pywebview.api.resend_otp(document.getElementById("accEmail").value.trim());
-    notify(r.msg, !r.ok);
-  }
-
-  async function verifyAcc() {
-    const r = await window.pywebview.api.verify_otp(document.getElementById("accEmail").value.trim(), document.getElementById("accOtp").value.trim());
-    notify(r.msg, !r.ok);
-    if (r.ok) { user = r.user; syncAccount(); }
-  }
-
-  async function loginAcc() {
-    const r = await window.pywebview.api.login(document.getElementById("accEmail").value.trim(), document.getElementById("accPass").value);
-    notify(r.msg, !r.ok);
-    if (r.ok) { user = r.user; syncAccount(); }
-  }
-
-  async function unlockVip() {
-    if (!user || !user.verified) { notify("ابتدا حساب تاییدشده وارد کنید", true); return; }
-    const r = await window.pywebview.api.activate_vip(user.email, document.getElementById("vipKey").value.trim());
-    notify(r.msg, !r.ok);
-    if (r.ok) { user.vip = true; syncAccount(); }
-  }
-
   async function checkForUpdates(silent = false) {
     const btn = document.getElementById("checkUpdateBtn");
     const status = document.getElementById("updateStatus");
@@ -1232,7 +1201,6 @@ HTML_UI = r"""<!DOCTYPE html>
 
   window.addEventListener("pywebviewready", () => {
     initUI();
-    syncAccount();
   });
 </script>
 </body>
@@ -1242,9 +1210,25 @@ HTML_UI = r"""<!DOCTYPE html>
 
 class Api:
     def __init__(self):
+        self.window = None
         self.adapter = get_adapter()
         self.logo = get_logo_data_uri()
         self.game_arts = {k: get_game_art_uri(k) for k in GAME_DNS}
+
+    def minimize_window(self):
+        if self.window:
+            self.window.minimize()
+        return True
+
+    def close_window(self):
+        if self.window:
+            self.window.destroy()
+        return True
+
+    def game_art_fallback(self, key):
+        fallbacks = {"cs2": ("cs2.svg",), "valorant": ("valorant.svg",), "cod": ("cod.svg",), "general": ("general.svg",)}
+        path = find_asset_path(fallbacks.get(str(key), ()))
+        return read_file_data_uri(path) if path else make_solid_png_uri(40, 46, 62)
 
     def state(self):
         games_meta = {
@@ -1416,8 +1400,7 @@ try {{
     while (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 350 }}
     Copy-Item -LiteralPath $staged -Destination $target -Force
     if (!(Test-Path -LiteralPath $target)) {{ throw 'Updated executable was not installed.' }}
-    if ($elevated) {{ Start-Process -FilePath $target -Verb RunAs }}
-    else {{ Start-Process -FilePath $target }}
+    Start-Process -FilePath $target
     Start-Sleep -Milliseconds 900
     Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
 }} catch {{
@@ -1482,132 +1465,87 @@ try {{
         run_hidden(["ipconfig", "/flushdns"])
         return {"ok": True, "msg": "تنظیمات DNS بازنشانی شد"}
 
-    def signup(self, email, password):
-        email = str(email or "").strip().lower()
-        password = str(password or "")
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(password) < 6:
-            return {"ok": False, "msg": "ایمیل معتبر و رمز حداقل ۶ حرف وارد کنید"}
-        code = f"{secrets.randbelow(900000) + 100000}"
-        digest, salt = hash_password(password)
-        now = time.time()
-        expires = now + 600
-        conn = sqlite3.connect(DB_PATH)
-        existing = conn.execute("SELECT verified, otp_last_sent FROM users WHERE email=?", (email,)).fetchone()
-        if existing and existing[0] == 1:
-            conn.close()
-            return {"ok": False, "msg": "این ایمیل قبلا ثبت و تایید شده است"}
-        if existing:
-            wait = 60 - int(now - (existing[1] or 0))
-            if wait > 0:
-                conn.close()
-                return {"ok": False, "msg": f"برای ارسال مجدد کد، {wait} ثانیه صبر کنید"}
-            conn.execute(
-                "UPDATE users SET pass_hash=?, salt=?, otp_code=?, otp_expires=?, otp_attempts=0, otp_last_sent=? WHERE email=?",
-                (digest, salt, code, expires, now, email),
-            )
+
+
+_SINGLE_INSTANCE_HANDLE = None
+
+
+def ensure_admin() -> bool:
+    """Relaunch the app elevated once; the executable manifest also requests admin rights."""
+    if sys.platform != "win32" or is_admin():
+        return True
+    try:
+        if getattr(sys, "frozen", False):
+            params = subprocess.list2cmdline(sys.argv[1:])
         else:
-            conn.execute(
-                "INSERT INTO users (email, pass_hash, salt, verified, otp_code, otp_expires, is_vip, otp_attempts, otp_last_sent) VALUES (?, ?, ?, 0, ?, ?, 0, 0, ?)",
-                (email, digest, salt, code, expires, now),
-            )
-        conn.commit()
-        conn.close()
-        ok, msg = send_otp_email(email, code)
-        if not ok:
-            with sqlite3.connect(DB_PATH) as retry_conn:
-                retry_conn.execute("UPDATE users SET otp_last_sent=0 WHERE email=? AND verified=0", (email,))
-        return {"ok": ok, "msg": msg}
+            params = subprocess.list2cmdline([os.path.abspath(__file__), *sys.argv[1:]])
+        result = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
+        if result <= 32:
+            logging.error("Administrator elevation was not started (ShellExecute=%s)", result)
+            ctypes.windll.user32.MessageBoxW(None, "برای اجرای Nexora Pro باید دسترسی مدیر را تأیید کنید.", "Nexora Pro", 0x10)
+            return False
+        return False  # The elevated child will continue; this process must exit.
+    except Exception:
+        logging.exception("Could not request administrator privileges")
+        return False
 
-    def resend_otp(self, email):
-        email = str(email or "").strip().lower()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-            return {"ok": False, "msg": "ابتدا ایمیل معتبر را وارد کنید"}
-        conn = sqlite3.connect(DB_PATH)
-        row = conn.execute("SELECT verified, otp_last_sent FROM users WHERE email=?", (email,)).fetchone()
-        if not row:
-            conn.close()
-            return {"ok": False, "msg": "این ایمیل هنوز ثبت‌نام نشده است"}
-        if row[0]:
-            conn.close()
-            return {"ok": False, "msg": "این حساب قبلا تایید شده است"}
-        wait = 60 - int(time.time() - (row[1] or 0))
-        if wait > 0:
-            conn.close()
-            return {"ok": False, "msg": f"برای ارسال مجدد کد، {wait} ثانیه صبر کنید"}
-        code = f"{secrets.randbelow(900000) + 100000}"
-        expires = time.time() + 600
-        conn.execute(
-            "UPDATE users SET otp_code=?, otp_expires=?, otp_attempts=0, otp_last_sent=? WHERE email=?",
-            (code, expires, time.time(), email),
-        )
-        conn.commit()
-        conn.close()
-        ok, msg = send_otp_email(email, code)
-        if not ok:
-            with sqlite3.connect(DB_PATH) as retry_conn:
-                retry_conn.execute("UPDATE users SET otp_last_sent=0 WHERE email=? AND verified=0", (email,))
-        return {"ok": ok, "msg": msg}
 
-    def verify_otp(self, email, code):
-        email = str(email or "").strip().lower()
-        code = str(code or "").strip()
-        conn = sqlite3.connect(DB_PATH)
-        row = conn.execute("SELECT otp_code, otp_expires, is_vip, otp_attempts FROM users WHERE email=?", (email,)).fetchone()
-        if not row:
-            conn.close()
-            return {"ok": False, "msg": "حسابی با این ایمیل یافت نشد"}
-        if row[3] >= 5:
-            conn.close()
-            return {"ok": False, "msg": "تعداد تلاش‌ها بیش از حد مجاز است؛ کد جدید درخواست کنید"}
-        if not row[0] or time.time() > (row[1] or 0):
-            conn.execute("UPDATE users SET otp_code=NULL WHERE email=?", (email,))
-            conn.commit()
-            conn.close()
-            return {"ok": False, "msg": "کد تایید منقضی شده است؛ کد جدید درخواست کنید"}
-        if not secrets.compare_digest(str(row[0]), code):
-            conn.execute("UPDATE users SET otp_attempts=otp_attempts+1 WHERE email=?", (email,))
-            conn.commit()
-            conn.close()
-            return {"ok": False, "msg": "کد تایید اشتباه است"}
-        conn.execute("UPDATE users SET verified=1, otp_code=NULL, otp_attempts=0 WHERE email=?", (email,))
-        conn.commit()
-        conn.close()
-        return {"ok": True, "msg": "حساب تایید شد", "user": {"email": email, "verified": True, "vip": bool(row[2])}}
+def activate_existing_window(title: str) -> bool:
+    """Restore and focus the already-running main window."""
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.IsIconic.argtypes = [ctypes.c_void_p]
+    user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+    SW_RESTORE = 9
+    for _ in range(30):
+        hwnd = user32.FindWindowW(None, title)
+        if hwnd:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            else:
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+            return True
+        time.sleep(0.1)
+    return False
 
-    def login(self, email, password):
-        email = str(email or "").strip().lower()
-        conn = sqlite3.connect(DB_PATH)
-        row = conn.execute("SELECT pass_hash, salt, verified, is_vip FROM users WHERE email=?", (email,)).fetchone()
-        conn.close()
-        if not row:
-            return {"ok": False, "msg": "حسابی با این ایمیل یافت نشد"}
-        digest, _ = hash_password(str(password or ""), row[1])
-        if not secrets.compare_digest(digest, row[0]):
-            return {"ok": False, "msg": "رمز عبور اشتباه است"}
-        if not row[2]:
-            return {"ok": False, "msg": "ابتدا ایمیل خود را با کد تایید، تایید کنید"}
-        return {"ok": True, "msg": "ورود انجام شد", "user": {"email": email, "verified": True, "vip": bool(row[3])}}
 
-    def activate_vip(self, email, key):
-        # Never ship a universal VIP key inside a public client application.
-        expected = os.environ.get("NEXORA_VIP_LICENSE_KEY", "").strip()
-        if not expected:
-            return {"ok": False, "msg": "فعال‌سازی اشتراک در حال حاضر در دسترس نیست؛ لطفاً بعداً دوباره تلاش کنید"}
-        if not secrets.compare_digest(str(key or ""), expected):
-            return {"ok": False, "msg": "کلید لایسنس معتبر نیست"}
-        conn = sqlite3.connect(DB_PATH)
-        cur = conn.execute("UPDATE users SET is_vip=1 WHERE email=? AND verified=1", (str(email or "").strip().lower(),))
-        conn.commit()
-        conn.close()
-        if cur.rowcount == 0:
-            return {"ok": False, "msg": "حساب تاییدشده یافت نشد"}
-        return {"ok": True, "msg": "لایسنس VIP فعال شد"}
+def acquire_single_instance(title: str) -> bool:
+    """Use a per-session named mutex so repeated clicks never spawn another UI."""
+    global _SINGLE_INSTANCE_HANDLE
+    if sys.platform != "win32":
+        return True
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    ERROR_ALREADY_EXISTS = 183
+    mutex = kernel32.CreateMutexW(None, False, "Local\\NexoraPro_SingleInstance_105")
+    if not mutex:
+        logging.error("CreateMutexW failed; allowing startup")
+        return True
+    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(mutex)
+        activate_existing_window(title)
+        return False
+    _SINGLE_INSTANCE_HANDLE = mutex  # Keep the handle alive for the process lifetime.
+    return True
 
 
 def main():
-    init_db()
     title = "Nexora Pro"
-    window = webview.create_window(title, html=HTML_UI, js_api=Api(), width=1140, height=730, resizable=True)
+    if not ensure_admin():
+        return
+    if not acquire_single_instance(title):
+        return
+    init_db()
+    api = Api()
+    window = webview.create_window(title, html=HTML_UI, js_api=api, width=1360, height=900, min_size=(1080, 740), resizable=True, frameless=True)
+    api.window = window
     window.events.shown += lambda: apply_windows_icon(title)
     webview.start(debug=False)
 
