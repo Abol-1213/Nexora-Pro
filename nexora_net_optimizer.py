@@ -1289,7 +1289,7 @@ class Api:
                 with urllib.request.urlopen(urllib.request.Request(sha_url, headers=headers), timeout=15) as response:
                     sha_bytes = response.read(4096)
                 # Accept UTF-8 (with or without BOM) and PowerShell UTF-16 sidecars.
-                if sha_bytes.startswith((b"\\xff\\xfe", b"\\xfe\\xff")):
+                if sha_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
                     sha_text = sha_bytes.decode("utf-16", errors="replace")
                 else:
                     sha_text = sha_bytes.decode("utf-8-sig", errors="replace")
