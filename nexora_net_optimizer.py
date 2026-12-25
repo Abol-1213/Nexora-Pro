@@ -267,14 +267,16 @@ def get_game_art_uri(key: str) -> str:
             return read_file_data_uri(p)
         except Exception:
             pass
-    colors = {
-        "cs2": (180, 130, 20),
-        "valorant": (190, 40, 75),
-        "cod": (28, 120, 88),
-        "general": (32, 96, 168),
+    # Official/promotional game key art as a network fallback when no bundled cover exists.
+    remote_art = {
+        "cs2": "https://img.nvidiagrid.net/apps/100884811/ZZ/KEY_ART_01_511b71f8-31e3-49fc-9b92-3d22e51f2ea3.jpg",
+        "valorant": "https://s3.eu-west-3.amazonaws.com/dexertoes-assets-production-7d0f29e6/uploads/2020/04/16172911/tier-list-agentes-valorant.jpg?w=1200",
+        "cod": "https://xboxwire.thesourcemediaassets.com/sites/5/Black-Ops-7-MULTIPLAYER-OVERVIEW-TOUT-8c24bfa308bd7f7ca955.jpg",
+        "general": "https://store.cloudflare.steamstatic.com/public/shared/images/header/logo_steam.svg",
     }
-    r, g, b = colors.get(key, (40, 46, 62))
-    return make_solid_png_uri(r, g, b)
+    if key in remote_art:
+        return remote_art[key]
+    return make_solid_png_uri(40, 46, 62)
 
 
 def apply_windows_icon(title: str):
@@ -1416,8 +1418,7 @@ try {{
     while (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 350 }}
     Copy-Item -LiteralPath $staged -Destination $target -Force
     if (!(Test-Path -LiteralPath $target)) {{ throw 'Updated executable was not installed.' }}
-    if ($elevated) {{ Start-Process -FilePath $target -Verb RunAs }}
-    else {{ Start-Process -FilePath $target }}
+    Start-Process -FilePath $target
     Start-Sleep -Milliseconds 900
     Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
 }} catch {{
@@ -1604,10 +1605,75 @@ try {{
         return {"ok": True, "msg": "لایسنس VIP فعال شد"}
 
 
+_SINGLE_INSTANCE_HANDLE = None
+
+
+def ensure_admin() -> bool:
+    """Relaunch the app elevated once; the executable manifest also requests admin rights."""
+    if sys.platform != "win32" or is_admin():
+        return True
+    try:
+        if getattr(sys, "frozen", False):
+            params = subprocess.list2cmdline(sys.argv[1:])
+        else:
+            params = subprocess.list2cmdline([os.path.abspath(__file__), *sys.argv[1:]])
+        result = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
+        if result <= 32:
+            logging.error("Administrator elevation was not started (ShellExecute=%s)", result)
+            ctypes.windll.user32.MessageBoxW(None, "برای اجرای Nexora Pro باید دسترسی مدیر را تأیید کنید.", "Nexora Pro", 0x10)
+            return False
+        return False  # The elevated child will continue; this process must exit.
+    except Exception:
+        logging.exception("Could not request administrator privileges")
+        return False
+
+
+def activate_existing_window(title: str) -> bool:
+    """Restore and focus the already-running main window."""
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.windll.user32
+    SW_RESTORE = 9
+    for _ in range(30):
+        hwnd = user32.FindWindowW(None, title)
+        if hwnd:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            else:
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def acquire_single_instance(title: str) -> bool:
+    """Use a per-session named mutex so repeated clicks never spawn another UI."""
+    global _SINGLE_INSTANCE_HANDLE
+    if sys.platform != "win32":
+        return True
+    kernel32 = ctypes.windll.kernel32
+    ERROR_ALREADY_EXISTS = 183
+    mutex = kernel32.CreateMutexW(None, False, "Local\\NexoraPro_SingleInstance_105")
+    if not mutex:
+        logging.error("CreateMutexW failed; allowing startup")
+        return True
+    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(mutex)
+        activate_existing_window(title)
+        return False
+    _SINGLE_INSTANCE_HANDLE = mutex  # Keep the handle alive for the process lifetime.
+    return True
+
+
 def main():
-    init_db()
     title = "Nexora Pro"
-    window = webview.create_window(title, html=HTML_UI, js_api=Api(), width=1140, height=730, resizable=True)
+    if not ensure_admin():
+        return
+    if not acquire_single_instance(title):
+        return
+    init_db()
+    window = webview.create_window(title, html=HTML_UI, js_api=Api(), width=1360, height=860, min_size=(1080, 700), resizable=True)
     window.events.shown += lambda: apply_windows_icon(title)
     webview.start(debug=False)
 
