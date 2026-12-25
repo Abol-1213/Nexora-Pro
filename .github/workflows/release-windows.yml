@@ -55,7 +55,7 @@ jobs:
           Set-Content -Path dist/NexoraPro.exe.sha256 -Value "$hash  NexoraPro.exe" -NoNewline
 
       - name: Upload branch build artifact
-        if: !startsWith(github.ref, 'refs/tags/')
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@v4
         with:
           name: NexoraPro-Windows-${{ github.sha }}
