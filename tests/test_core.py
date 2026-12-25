@@ -105,7 +105,7 @@ class CoreTests(unittest.TestCase):
 
     def test_home_dashboard_has_no_vip_promotion_panel(self):
         html = app.HTML_UI
-        games = html[html.index('id="tab-games"'):html.index('id="tab-vip"')]
+        games = html[html.index('id="tab-games"'):html.index('id="tab-settings"')]
         self.assertNotIn('dashboard-vip-card', games)
         self.assertNotIn('NEXORA PREMIUM', games)
 
