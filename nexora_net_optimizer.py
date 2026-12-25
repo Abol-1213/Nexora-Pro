@@ -611,27 +611,38 @@ HTML_UI = r"""<!DOCTYPE html>
   }
   input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(250,204,21,.12); }
 
-  .update-strip {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding: 12px 16px; border-radius: 14px;
-    background: linear-gradient(110deg, rgba(250,204,21,.10), rgba(19,23,33,.94));
-    border: 1px solid rgba(250,204,21,.24);
-  }
-  .update-copy { display: grid; gap: 3px; min-width: 0; }
+  .settings-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, .85fr); gap: 14px; align-items: start; }
+  .settings-main-card, .settings-side-card { min-height: 270px; }
+  .settings-eyebrow { color: var(--gold); letter-spacing: 1.5px; font-size: 10px; font-weight: 900; }
+  .settings-title { font-size: 19px; font-weight: 900; margin-top: 5px; }
+  .settings-title.small { font-size: 15px; margin: 0 0 14px; }
+  .settings-description { color: var(--muted); font-size: 12px; margin-top: 5px; line-height: 1.9; }
+  .settings-version-row { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 14px; padding: 12px 14px; border: 1px solid var(--line); background: rgba(255,255,255,.025); border-radius: 13px; }
+  .settings-label { color: var(--muted); font-size: 11px; }
+  .settings-version { color: var(--gold); font-size: 18px; font-weight: 900; margin-top: 2px; direction: ltr; text-align: right; }
+  .version-chip { background: var(--gold-soft); border: 1px solid rgba(250,204,21,.25); color: var(--gold); border-radius: 999px; padding: 4px 10px; font-size: 10px; font-weight: 900; }
+  .update-card { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; background: linear-gradient(110deg, rgba(250,204,21,.09), rgba(19,23,33,.94)); border: 1px solid rgba(250,204,21,.22); border-radius: 14px; padding: 15px; }
+  .update-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; background: var(--gold-soft); color: var(--gold); font-size: 24px; font-weight: 900; }
+  .update-copy { display: grid; gap: 5px; min-width: 0; }
   .update-title { color: var(--gold); font-weight: 900; font-size: 13px; }
-  .update-status { color: var(--muted); font-size: 11px; }
-  .update-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+  .update-status { color: var(--muted); font-size: 11px; line-height: 1.8; }
+  .update-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+  .settings-footnote { color: var(--muted); font-size: 10px; line-height: 1.9; margin-top: 12px; }
+  .settings-info-row { display: grid; gap: 5px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .settings-info-row strong { font-size: 11px; line-height: 1.8; overflow-wrap: anywhere; }
+  .settings-link { display: inline-block; color: var(--gold); font-size: 11px; margin-top: 16px; text-decoration: none; }
+  .settings-link:hover { text-decoration: underline; }
   @media (max-width: 900px) {
     .sidebar { width: 184px; }
     .body { padding: 12px; }
-    .full-grid, .vip-gate-grid { grid-template-columns: 1fr; }
+    .full-grid, .vip-gate-grid, .settings-grid { grid-template-columns: 1fr; }
     .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .hero-banner { height: 145px; }
   }
   @media (max-width: 680px) {
     .sidebar { width: 150px; padding: 12px 8px; }
     .top { padding: 10px 12px; }
-    .update-strip { align-items: flex-start; flex-direction: column; }
+    .update-actions { grid-column: 1; }
   }
 </style>
 </head>
@@ -646,9 +657,10 @@ HTML_UI = r"""<!DOCTYPE html>
         <div style="font-size:11px;color:var(--muted);">Game DNS Hub</div>
       </div>
     </div>
-    <button class="nav active" onclick="openTab('games', this)">DNS بازی‌ها</button>
-    <button class="nav" onclick="openTab('vip', this)">VIP</button>
-    <button class="nav" onclick="openTab('account', this)">حساب کاربری</button>
+    <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)">DNS بازی‌ها</button>
+    <button class="nav" data-title="VIP" onclick="openTab('vip', this)">VIP</button>
+    <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)">تنظیمات</button>
+    <button class="nav" data-title="حساب کاربری" onclick="openTab('account', this)">حساب کاربری</button>
     <div class="account-pill" id="accPill">وضعیت: مهمان</div>
   </aside>
 
@@ -674,17 +686,6 @@ HTML_UI = r"""<!DOCTYPE html>
               <div>تعداد سرورها: <b id="serverCount" style="color:var(--gold)">8</b></div>
               <div>حالت انتخاب: <b>Smart Score</b></div>
             </div>
-          </div>
-        </div>
-
-        <div class="update-strip">
-          <div class="update-copy">
-            <div class="update-title">NEXORA PRO · به‌روزرسانی آنلاین</div>
-            <div class="update-status" id="updateStatus">نسخه فعلی: 1.0.0 · برای بررسی نسخه جدید، دکمه را بزنید.</div>
-          </div>
-          <div class="update-actions">
-            <button id="checkUpdateBtn" class="btn" onclick="checkForUpdates(false)">بررسی نسخه جدید</button>
-            <button id="downloadUpdateBtn" class="btn btn-gold" style="display:none;" onclick="downloadUpdate()">دانلود نسخه جدید</button>
           </div>
         </div>
 
@@ -757,6 +758,54 @@ HTML_UI = r"""<!DOCTYPE html>
         </div>
       </div>
 
+      <div id="tab-settings" class="page">
+        <div class="settings-grid">
+          <div class="card card-pad settings-main-card">
+            <div class="settings-eyebrow">NEXORA PRO CONTROL CENTER</div>
+            <div class="settings-title">تنظیمات برنامه</div>
+            <div class="settings-description">مدیریت نسخه برنامه و دریافت به‌روزرسانی‌های رسمی از سرور GitHub.</div>
+
+            <div class="settings-version-row">
+              <div>
+                <div class="settings-label">نسخه نصب‌شده</div>
+                <div class="settings-version" id="currentVersion">1.0.0</div>
+              </div>
+              <span class="version-chip">STABLE</span>
+            </div>
+
+            <div class="update-card">
+              <div class="update-icon">↻</div>
+              <div class="update-copy">
+                <div class="update-title">بررسی نسخه جدید</div>
+                <div class="update-status" id="updateStatus">برای بررسی آخرین نسخه منتشرشده، دکمه زیر را انتخاب کنید.</div>
+              </div>
+              <div class="update-actions">
+                <button id="checkUpdateBtn" class="btn btn-gold" onclick="checkForUpdates(false)">بررسی نسخه جدید</button>
+                <button id="downloadUpdateBtn" class="btn" style="display:none;" onclick="downloadUpdate()">دانلود به‌روزرسانی</button>
+              </div>
+            </div>
+            <div class="settings-footnote">فایل دریافت‌شده پیش از ذخیره با SHA-256 بررسی می‌شود. برای تکمیل به‌روزرسانی، برنامه را ببندید و نصاب دانلودشده را اجرا کنید.</div>
+          </div>
+
+          <div class="card card-pad settings-side-card">
+            <div class="settings-title small">اطلاعات و راهنما</div>
+            <div class="settings-info-row">
+              <span class="settings-label">کانال انتشار</span>
+              <strong>Stable · GitHub</strong>
+            </div>
+            <div class="settings-info-row">
+              <span class="settings-label">محل ذخیره حساب‌ها</span>
+              <strong>%LOCALAPPDATA%\\NexoraPro</strong>
+            </div>
+            <div class="settings-info-row">
+              <span class="settings-label">تنظیمات شبکه</span>
+              <strong>برای تغییر DNS اجرای مدیر لازم است</strong>
+            </div>
+            <a class="settings-link" href="https://github.com/Abol-1213/Nexora-Pro" target="_blank" rel="noreferrer">مشاهده مخزن Nexora Pro در GitHub ↗</a>
+          </div>
+        </div>
+      </div>
+
       <div id="tab-account" class="page">
         <div class="full-grid">
           <div class="card card-pad">
@@ -789,6 +838,7 @@ HTML_UI = r"""<!DOCTYPE html>
   let gamesMeta = {};
   let user = null;
   let toastTimer = null;
+  let updateChecked = false;
 
   function notify(msg, isErr = false) {
     const t = document.getElementById("toast");
@@ -803,7 +853,11 @@ HTML_UI = r"""<!DOCTYPE html>
     document.getElementById("tab-" + id).classList.add("active");
     document.querySelectorAll(".nav").forEach(b => b.classList.remove("active"));
     el.classList.add("active");
-    document.getElementById("tabTitle").textContent = el.textContent;
+    document.getElementById("tabTitle").textContent = el.dataset.title || el.textContent.trim();
+    if (id === "settings" && !updateChecked) {
+      updateChecked = true;
+      checkForUpdates(true);
+    }
   }
 
   function toggleDrop(e) {
@@ -833,6 +887,10 @@ HTML_UI = r"""<!DOCTYPE html>
     const st = await window.pywebview.api.state();
     document.getElementById("connText").textContent = st.adapter;
     if (st.logo) document.getElementById("appLogo").src = st.logo;
+    if (st.version) {
+      document.getElementById("currentVersion").textContent = st.version;
+      document.getElementById("updateStatus").textContent = "نسخه فعلی " + st.version + " نصب شده است.";
+    }
 
     gamesMeta = st.games || {};
     const menu = document.getElementById("gamesMenu");
@@ -1031,7 +1089,6 @@ HTML_UI = r"""<!DOCTYPE html>
   window.addEventListener("pywebviewready", () => {
     initUI();
     syncAccount();
-    checkForUpdates(true);
   });
 </script>
 </body>
