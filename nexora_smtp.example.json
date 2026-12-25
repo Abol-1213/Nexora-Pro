@@ -1,0 +1,8 @@
+{
+  "host": "smtp.example.com",
+  "port": 587,
+  "use_tls": true,
+  "username": "your-email@example.com",
+  "password": "YOUR_SMTP_APP_PASSWORD",
+  "sender": "your-email@example.com"
+}

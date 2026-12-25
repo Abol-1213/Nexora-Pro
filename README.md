@@ -2,13 +2,13 @@
 
 Nexora Pro is a Windows desktop utility with a PyWebView interface for DNS configuration, basic ICMP measurements, user sign-up with email OTP, and GitHub Releases update checking.
 
-> **Network measurement note:** the built-in scan measures ICMP response times to the configured addresses. It does not create a VPN/relay tunnel and does not measure the actual UDP route to a game server. DNS changes may not improve game latency.
+> **Network measurement note:** scans measure ICMP response times to configured addresses. They do not create a VPN/relay tunnel or measure the actual UDP route to game servers. Changing DNS does not guarantee lower in-game ping.
 
 ## Requirements
 
 - Windows 10/11
 - Python 3.10+ for running from source
-- Microsoft Edge WebView2 Runtime (normally present on supported Windows systems)
+- Microsoft Edge WebView2 Runtime
 
 ## Run from source
 
@@ -19,34 +19,37 @@ pip install -r requirements.txt
 python nexora_net_optimizer.py
 ```
 
-DNS changes require running the app with Windows administrator privileges.
+Run as Administrator only when you need to change Windows DNS settings.
 
 ## SMTP / OTP setup
 
-Copy `nexora_smtp.example.json` to `nexora_smtp.json` beside the application and fill in your provider's SMTP values. **Do not commit the real config file.** The app also supports environment variables: `NEXORA_SMTP_HOST`, `NEXORA_SMTP_USER`, `NEXORA_SMTP_PASS`, `NEXORA_SMTP_PORT`, `NEXORA_SMTP_TLS`, and `NEXORA_SMTP_SENDER`. Use an app-specific SMTP password where your provider requires one.
+Copy `nexora_smtp.example.json` to `nexora_smtp.json` beside the application and fill in your provider's values. Never commit the real config. Environment variables are also supported: `NEXORA_SMTP_HOST`, `NEXORA_SMTP_USER`, `NEXORA_SMTP_PASS`, `NEXORA_SMTP_PORT`, `NEXORA_SMTP_TLS`, and `NEXORA_SMTP_SENDER`.
 
-Port 465 uses implicit SSL; port 587 uses STARTTLS. Delivery still depends on valid provider settings and network access.
+Port 465 uses implicit SSL; port 587 uses STARTTLS. Actual delivery depends on valid provider settings and network connectivity. Live-provider delivery has not been verified by the repository's unit tests.
 
-## Version updates
+## Online updates
 
-The application checks the latest stable GitHub Release in the public repository `Abol-1213/Nexora-Pro`; the repository must be public for the unauthenticated in-app update check to work. When a newer release includes `NexoraPro.exe` and `NexoraPro.exe.sha256`, the app can download the executable and verify its SHA-256 before saving it in the user's Downloads folder. The running app is not replaced automatically. To keep the existing local user database, close Nexora Pro and replace the old EXE in its original installation folder with the downloaded EXE; do not simply run the downloaded copy from Downloads.
+The app checks the latest stable GitHub Release in `Abol-1213/Nexora-Pro`. A release must include `NexoraPro.exe` and `NexoraPro.exe.sha256`. The app downloads the EXE, verifies SHA-256, and saves it to Downloads. It does not replace the running executable automatically.
 
-To publish a new Windows build, push a version tag such as `v1.0.0`. GitHub Actions builds the executable and attaches the EXE plus checksum to the release. Keep `APP_VERSION` in `nexora_net_optimizer.py` in sync with the tag before building.
+Push a matching version tag (for example `v1.0.0`) to trigger the Windows release workflow. Keep `APP_VERSION` in the source and `VERSION` in sync. GitHub Actions builds the EXE and attaches its checksum.
 
 ## Build locally
 
 ```powershell
 pip install -r requirements.txt pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed --name NexoraPro --icon assets\nexora.ico --add-data "assets;assets" --collect-all webview nexora_net_optimizer.py
+pyinstaller --noconfirm --clean --onefile --windowed --name NexoraPro --collect-all webview nexora_net_optimizer.py
 ```
 
-## Security
+Optional artwork can be added under `assets/`; the source falls back to simple generated artwork when these files are absent.
 
-- `nexora_smtp.json`, `nexora_users.db`, logs, and executable build output are excluded by `.gitignore`.
-- The previous hard-coded universal VIP activation key has been removed. This desktop-only environment-variable gate is not a production licensing backend; production licensing should be validated by a server that does not ship its secret to clients.
-- OTPs are generated with `secrets`, expire after 10 minutes, have a five-attempt limit, and resend requests are throttled to one per minute.
+## Security notes
+
+- SMTP settings, local databases, logs, and executable build output are excluded by `.gitignore`.
+- The hard-coded shared VIP key has been removed. The environment-variable gate is not a production licensing backend; production licensing should be validated by a server that keeps secrets off client devices.
+- OTPs are generated with `secrets`, expire after 10 minutes, have a five-attempt limit, and resend requests are throttled.
 - Passwords are stored as PBKDF2-HMAC-SHA256 hashes with per-user random salts.
+- Existing user records are preserved when the OTP database columns are added.
 
-## Data files
+## User data
 
-The application creates `nexora_users.db` locally at runtime. Back it up privately; never upload it to a public repository.
+The application creates `nexora_users.db` locally. Keep backups private and never upload the database to a public repository.

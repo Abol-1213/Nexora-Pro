@@ -1,0 +1,1 @@
+The unit suite covers version parsing, update detection, SMTP transport selection, legacy database migration, OTP verification enforcement, and OTP attempt limits. SMTP delivery to a live provider and Windows network-adapter operations still require integration testing on a configured Windows system.

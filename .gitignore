@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Local secrets and user data (NEVER commit)
+nexora_smtp.json
+nexora_users.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Build outputs
+build/
+dist/
+*.spec
+*.exe
