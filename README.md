@@ -27,9 +27,15 @@ Copy `nexora_smtp.example.json` to `nexora_smtp.json` beside the application and
 
 Port 465 uses implicit SSL; port 587 uses STARTTLS. Actual delivery depends on valid provider settings and network connectivity. Live-provider delivery has not been verified by the repository's unit tests.
 
+## Windows installer
+
+Download `NexoraPro-Setup.exe` from the GitHub Actions artifact or a GitHub Release and run it. The installer provides a welcome page, installation-folder selection, Start Menu shortcut, optional desktop shortcut, and a finish page with an optional launch action. It installs per-user under `%LOCALAPPDATA%\\Programs\\Nexora Pro` and does not require administrator rights to install.
+
+DNS changes still require launching the installed app with **Run as administrator**. User accounts and settings are kept under `%LOCALAPPDATA%\\NexoraPro`, outside the installation folder. On first startup, an existing portable `nexora_users.db` beside the old EXE is copied there automatically.
+
 ## Online updates
 
-The app checks the latest stable GitHub Release in `Abol-1213/Nexora-Pro`. A release must include `NexoraPro.exe` and `NexoraPro.exe.sha256`. The app downloads the EXE, verifies SHA-256, and saves it to Downloads. It does not replace the running executable automatically.
+The app checks the latest stable GitHub Release in `Abol-1213/Nexora-Pro`. A release must include `NexoraPro.exe` and `NexoraPro.exe.sha256`. The app prefers the Setup installer, verifies its SHA-256, and saves it to Downloads. Close Nexora Pro and run the downloaded Setup file to upgrade; user data is kept separately.
 
 Push a matching version tag (for example `v1.0.0`) to trigger the Windows release workflow. Keep `APP_VERSION` in the source and `VERSION` in sync. GitHub Actions builds the EXE and attaches its checksum.
 

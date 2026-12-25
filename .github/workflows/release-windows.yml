@@ -32,10 +32,10 @@ jobs:
         shell: pwsh
         run: |
           $expected = "v" + (Get-Content VERSION -Raw).Trim()
-          if ($env:GITHUB_REF_NAME -ne $expected) { throw "Git tag does not match VERSION" }
+          if ($env:GITHUB_REF_NAME -ne $expected) { throw "Git tag $env:GITHUB_REF_NAME does not match VERSION ($expected)" }
           $source = Get-Content nexora_net_optimizer.py -Raw
           if ($source -notmatch 'APP_VERSION = "([0-9.]+)"') { throw "APP_VERSION was not found" }
-          if (("v" + $matches[1]) -ne $env:GITHUB_REF_NAME) { throw "APP_VERSION does not match tag" }
+          if (("v" + $matches[1]) -ne $env:GITHUB_REF_NAME) { throw "APP_VERSION does not match release tag" }
 
       - name: Compile-check source
         run: python -m py_compile nexora_net_optimizer.py
@@ -46,13 +46,30 @@ jobs:
       - name: Build Windows executable
         run: >-
           pyinstaller --noconfirm --clean --onefile --windowed
-          --name NexoraPro --collect-all webview nexora_net_optimizer.py
+          --name NexoraPro --icon assets\nexora.ico
+          --add-data "assets;assets" --collect-all webview nexora_net_optimizer.py
 
-      - name: Create SHA-256 checksum
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build Setup wizard
         shell: pwsh
         run: |
-          $hash = (Get-FileHash dist/NexoraPro.exe -Algorithm SHA256).Hash.ToLower()
-          Set-Content -Path dist/NexoraPro.exe.sha256 -Value "$hash  NexoraPro.exe" -NoNewline
+          $version = (Get-Content VERSION -Raw).Trim()
+          $compiler = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found at $compiler" }
+          & $compiler "/DMyAppVersion=$version" installer\NexoraPro.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          if (!(Test-Path "installer-output\NexoraPro-Setup.exe")) { throw "Setup.exe was not created" }
+
+      - name: Create SHA-256 checksums
+        shell: pwsh
+        run: |
+          $portableHash = (Get-FileHash dist/NexoraPro.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path dist/NexoraPro.exe.sha256 -Value "$portableHash  NexoraPro.exe" -NoNewline
+          $setupHash = (Get-FileHash installer-output/NexoraPro-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path installer-output/NexoraPro-Setup.exe.sha256 -Value "$setupHash  NexoraPro-Setup.exe" -NoNewline
 
       - name: Upload branch build artifact
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -62,6 +79,8 @@ jobs:
           path: |
             dist/NexoraPro.exe
             dist/NexoraPro.exe.sha256
+            installer-output/NexoraPro-Setup.exe
+            installer-output/NexoraPro-Setup.exe.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -73,3 +92,5 @@ jobs:
           files: |
             dist/NexoraPro.exe
             dist/NexoraPro.exe.sha256
+            installer-output/NexoraPro-Setup.exe
+            installer-output/NexoraPro-Setup.exe.sha256

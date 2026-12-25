@@ -31,7 +31,7 @@ class CoreTests(unittest.TestCase):
             "tag_name": "v1.2.0",
             "draft": False,
             "prerelease": False,
-            "assets": [{"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
+            "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
             "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.0",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
@@ -39,7 +39,28 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
+        self.assertTrue(result["installer_available"])
         self.assertEqual(result["latest_version"], "1.2.0")
+
+    def test_legacy_database_is_copied_to_user_data_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base_dir = Path(temp_dir) / "old_portable"
+            user_dir = Path(temp_dir) / "LocalAppData" / "NexoraPro"
+            base_dir.mkdir()
+            legacy_db = base_dir / "nexora_users.db"
+            import sqlite3
+            conn = sqlite3.connect(legacy_db)
+            conn.execute("CREATE TABLE users (email TEXT, is_vip INTEGER)")
+            conn.execute("INSERT INTO users VALUES (?, ?)", ("keep@example.com", 1))
+            conn.commit()
+            conn.close()
+
+            new_path = Path(app._resolve_database_path(str(base_dir), str(user_dir)))
+            self.assertTrue(new_path.exists())
+            conn = sqlite3.connect(new_path)
+            row = conn.execute("SELECT email, is_vip FROM users").fetchone()
+            conn.close()
+            self.assertEqual(row, ("keep@example.com", 1))
 
     def test_smtp_465_uses_implicit_ssl(self):
         smtp = MagicMock()
