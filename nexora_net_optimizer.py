@@ -254,12 +254,12 @@ def get_logo_data_uri() -> str:
 
 
 def get_game_art_uri(key: str) -> str:
-    # Prefer real raster covers in WebView2; keep SVG artwork as an offline fallback.
+    # Prefer bundled raster covers; otherwise load real promotional artwork online.
     mapping = {
-        "cs2": ("cs2.jpg", "cs2.webp", "cs2.png", "cs2.svg"),
-        "valorant": ("valorant.jpg", "valorant.webp", "valorant.png", "valorant.svg"),
-        "cod": ("cod.jpg", "cod.webp", "cod.png", "cod.svg"),
-        "general": ("general.jpg", "general.webp", "general.png", "store.jpg", "store.png", "general.svg"),
+        "cs2": ("cs2.jpg", "cs2.webp", "cs2.png"),
+        "valorant": ("valorant.jpg", "valorant.webp", "valorant.png"),
+        "cod": ("cod.jpg", "cod.webp", "cod.png"),
+        "general": ("general.jpg", "general.webp", "general.png", "store.jpg", "store.png"),
     }
     p = find_asset_path(mapping.get(key, ()))
     if p:
@@ -267,7 +267,7 @@ def get_game_art_uri(key: str) -> str:
             return read_file_data_uri(p)
         except Exception:
             pass
-    # Official/promotional game key art as a network fallback when no bundled cover exists.
+
     remote_art = {
         "cs2": "https://img.nvidiagrid.net/apps/100884811/ZZ/KEY_ART_01_511b71f8-31e3-49fc-9b92-3d22e51f2ea3.jpg",
         "valorant": "https://s3.eu-west-3.amazonaws.com/dexertoes-assets-production-7d0f29e6/uploads/2020/04/16172911/tier-list-agentes-valorant.jpg?w=1200",
@@ -276,8 +276,19 @@ def get_game_art_uri(key: str) -> str:
     }
     if key in remote_art:
         return remote_art[key]
-    return make_solid_png_uri(40, 46, 62)
 
+    # Offline fallback if the machine has no network connection.
+    svg_fallbacks = {
+        "cs2": ("cs2.svg",), "valorant": ("valorant.svg",),
+        "cod": ("cod.svg",), "general": ("general.svg",),
+    }
+    fallback = find_asset_path(svg_fallbacks.get(key, ()))
+    if fallback:
+        try:
+            return read_file_data_uri(fallback)
+        except Exception:
+            pass
+    return make_solid_png_uri(40, 46, 62)
 
 def apply_windows_icon(title: str):
     if sys.platform != "win32":
