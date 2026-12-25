@@ -547,11 +547,31 @@ HTML_UI = r"""<!DOCTYPE html>
   .dashboard-vip-foot { color:#d5a92f; font-size:9px; font-weight:900; letter-spacing:1.4px; margin-top:17px; }
   @media (max-width:1000px) { #tab-games {grid-template-columns:1fr;} #tab-games > .hero-banner,#tab-games > :not(.hero-banner):not(.dashboard-vip-card) {grid-column:1;} .dashboard-vip-card {grid-column:1;grid-row:auto;min-height:0;} }
   .account-pill { background:linear-gradient(145deg,#191a1f,#0e0f13); border-color:rgba(250,204,21,.16); }
+  .about-card { max-width:860px; width:100%; margin:0 auto; display:grid; gap:18px; }
+  .about-brand {display:flex;align-items:center;gap:18px;}
+  .about-brand img {width:86px;height:86px;object-fit:contain;border-radius:18px;border:1px solid rgba(250,204,21,.4);padding:5px;background:#090a0d;box-shadow:0 0 28px rgba(250,204,21,.18);}
+  .about-title {font-size:24px;font-weight:950;letter-spacing:2px;color:#ffe08a;}
+  .about-subtitle {font-size:10px;letter-spacing:2px;color:var(--muted);}
+  .about-version {padding:12px 16px;border:1px solid var(--line);border-radius:12px;color:var(--muted);}
+  .about-version strong {color:var(--gold);margin-right:8px;}
+  .about-card p {color:#d1d5db;line-height:2;}
+  .about-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;}
+  .about-grid .stat-tile {display:grid;gap:8px;}
+  .about-grid span {font-size:11px;color:var(--muted);}
+  .about-note {font-size:11px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;}
+  .custom-titlebar {height:42px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 8px;background:linear-gradient(90deg,#090a0d,#17130a,#090a0d);border-bottom:1px solid rgba(250,204,21,.24);color:#f8e6a0;-webkit-app-region:drag;user-select:none;}
+  .custom-titlebar .window-actions {display:flex;gap:6px;-webkit-app-region:no-drag;}
+  .window-action {width:34px;height:28px;border:1px solid rgba(250,204,21,.12);border-radius:7px;background:rgba(255,255,255,.045);color:#f5d56b;cursor:pointer;font-size:15px;}
+  .window-action:hover {background:rgba(250,204,21,.16);}
+  .window-action.close:hover {background:#9f2525;color:#fff;border-color:#c44;}
+  .titlebar-brand {font-size:12px;font-weight:900;letter-spacing:1.2px;display:flex;align-items:center;gap:9px;}
+  .titlebar-brand img {width:25px;height:25px;object-fit:contain;border-radius:6px;}
+  @media(max-width:720px){.about-grid{grid-template-columns:1fr;}}
   .game-item img { width:78px; height:48px; object-fit:contain; background:#090b10; }
   @media (max-width:900px) { .sidebar { width:205px; } .body { padding:14px; } .hero-banner {height:170px;} }
   @media (max-width:680px) { .sidebar { width:160px; padding:10px 8px; } .nav {font-size:12px;min-height:46px;} .logo-img {width:44px;height:44px;} .top {padding:10px 12px;} }
   body {
-    margin: 0; height: 100vh; display: flex; color: var(--text); overflow: hidden;
+    margin: 0; height: 100vh; display: flex; flex-direction:row-reverse; color: var(--text); overflow: hidden;
     background:
       radial-gradient(circle at 86% 12%, rgba(250, 204, 21, 0.13), transparent 36%),
       radial-gradient(circle at 14% 88%, rgba(56, 189, 248, 0.08), transparent 40%),
@@ -598,7 +618,7 @@ HTML_UI = r"""<!DOCTYPE html>
     border-radius: 12px; padding: 10px 12px; font-size: 12px; color: var(--muted);
   }
 
-  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width:0; }
   .top {
     padding: 12px 22px; border-bottom: 1px solid var(--line);
     display: flex; justify-content: space-between; align-items: center;
@@ -673,7 +693,7 @@ HTML_UI = r"""<!DOCTYPE html>
     display: flex; align-items: center; gap: 10px; transition: .15s;
   }
   .game-item img {
-     width: 64px; height: 36px; border-radius: 7px; object-fit: cover;
+     width: 64px; height: 36px; border-radius: 7px; object-fit: contain;
      object-position: center center; flex-shrink: 0; background: #0d1017;
      border: 1px solid rgba(255,255,255,.08);
    }
@@ -816,7 +836,13 @@ HTML_UI = r"""<!DOCTYPE html>
 </head>
 <body>
   <div id="toast" class="toast"></div>
-
+  <div class="custom-titlebar">
+    <div class="titlebar-brand"><img id="titlebarLogo" alt=""> NEXORA PRO</div>
+    <div class="window-actions">
+      <button class="window-action" title="کوچک‌کردن" onclick="window.pywebview.api.minimize_window()">−</button>
+      <button class="window-action close" title="بستن" onclick="window.pywebview.api.close_window()">×</button>
+    </div>
+  </div>
   <aside class="sidebar">
     <div class="brand">
       <img id="appLogo" class="logo-img" alt="Nexora Pro">
@@ -1068,7 +1094,7 @@ HTML_UI = r"""<!DOCTYPE html>
   async function initUI() {
     const st = await window.pywebview.api.state();
     document.getElementById("connText").textContent = st.adapter;
-    if (st.logo) { document.getElementById("appLogo").src = st.logo; document.getElementById("aboutLogo").src = st.logo; }
+    if (st.logo) { document.getElementById("appLogo").src = st.logo; document.getElementById("aboutLogo").src = st.logo; document.getElementById("titlebarLogo").src = st.logo; }
     document.getElementById("aboutVersion").textContent = st.version || "1.0.5";
     if (st.version) {
       document.getElementById("currentVersion").textContent = st.version;
@@ -1310,9 +1336,20 @@ HTML_UI = r"""<!DOCTYPE html>
 
 class Api:
     def __init__(self):
+        self.window = None
         self.adapter = get_adapter()
         self.logo = get_logo_data_uri()
         self.game_arts = {k: get_game_art_uri(k) for k in GAME_DNS}
+
+    def minimize_window(self):
+        if self.window:
+            self.window.minimize()
+        return True
+
+    def close_window(self):
+        if self.window:
+            self.window.destroy()
+        return True
 
     def state(self):
         games_meta = {
@@ -1747,7 +1784,9 @@ def main():
     if not acquire_single_instance(title):
         return
     init_db()
-    window = webview.create_window(title, html=HTML_UI, js_api=Api(), width=1360, height=860, min_size=(1080, 700), resizable=True)
+    api = Api()
+    window = webview.create_window(title, html=HTML_UI, js_api=api, width=1360, height=900, min_size=(1080, 740), resizable=True, frameless=True)
+    api.window = window
     window.events.shown += lambda: apply_windows_icon(title)
     webview.start(debug=False)
 
