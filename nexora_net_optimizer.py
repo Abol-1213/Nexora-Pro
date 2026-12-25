@@ -16,6 +16,8 @@ import struct
 import subprocess
 import sys
 import time
+import threading
+import tempfile
 import zlib
 import shutil
 import urllib.error
@@ -54,7 +56,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.4"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -74,6 +76,20 @@ def _configure_logging():
 
 
 _configure_logging()
+
+UPDATE_LOCK = threading.Lock()
+UPDATE_PROGRESS = {"state":"idle","percent":0,"downloaded":0,"total":0,"message":"","version":""}
+
+
+def _set_update_progress(**values):
+    with UPDATE_LOCK:
+        UPDATE_PROGRESS.update(values)
+
+
+def _get_update_progress():
+    with UPDATE_LOCK:
+        return dict(UPDATE_PROGRESS)
+
 
 
 def _as_bool(value, default=False):
@@ -726,7 +742,13 @@ HTML_UI = r"""<!DOCTYPE html>
   .update-title { color: var(--gold); font-weight: 900; font-size: 14px; }
   .update-status { color: var(--muted); font-size: 12px; line-height: 1.8; }
   .update-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 9px; }
-  @media (max-width: 900px) {
+  .download-progress { grid-column: 1 / -1; display:grid; gap:9px; margin-top:2px; padding:14px 15px; border:1px solid rgba(250,204,21,.24); border-radius:13px; background:rgba(7,10,15,.72); }
+  .download-progress-head { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--text); font-size:12px; }
+  .download-progress-head span { color:var(--gold); font-weight:900; direction:ltr; font-variant-numeric:tabular-nums; }
+  .download-progress-track { height:9px; border-radius:99px; overflow:hidden; background:rgba(255,255,255,.09); box-shadow:inset 0 1px 3px rgba(0,0,0,.45); }
+  .download-progress-fill { height:100%; width:0%; border-radius:99px; background:linear-gradient(90deg,#a66b08,#facc15,#fff0a6); box-shadow:0 0 16px rgba(250,204,21,.38); transition:width .22s ease; }
+  .download-progress-detail { color:var(--muted); font-size:11px; line-height:1.8; }
+    @media (max-width: 900px) {
     .sidebar { width: 184px; }
     .body { padding: 12px; }
     .full-grid, .vip-gate-grid, .settings-grid { grid-template-columns: 1fr; }
@@ -889,6 +911,11 @@ HTML_UI = r"""<!DOCTYPE html>
               <div class="update-actions">
                 <button id="checkUpdateBtn" class="btn btn-gold" onclick="checkForUpdates(false)">بررسی نسخه جدید</button>
                 <button id="downloadUpdateBtn" class="btn" style="display:none;" onclick="downloadUpdate()">دانلود به‌روزرسانی</button>
+              </div>
+              <div id="downloadProgress" class="download-progress" style="display:none;">
+                <div class="download-progress-head"><strong>به‌روزرسانی NEXORA PRO</strong><span id="downloadProgressPercent">0%</span></div>
+                <div class="download-progress-track"><div id="downloadProgressFill" class="download-progress-fill"></div></div>
+                <div id="downloadProgressDetail" class="download-progress-detail">در انتظار دانلود…</div>
               </div>
             </div>
           </div>
@@ -1160,18 +1187,46 @@ HTML_UI = r"""<!DOCTYPE html>
     }
   }
 
+  let updatePollTimer = null;
+
+  async function pollUpdateProgress() {
+    try {
+      const p = await window.pywebview.api.get_update_progress();
+      const panel = document.getElementById("downloadProgress");
+      const fill = document.getElementById("downloadProgressFill");
+      const percent = document.getElementById("downloadProgressPercent");
+      const detail = document.getElementById("downloadProgressDetail");
+      panel.style.display = p.state === "idle" ? "none" : "grid";
+      fill.style.width = Math.max(0, Math.min(100, Number(p.percent || 0))) + "%";
+      percent.textContent = Math.max(0, Math.min(100, Number(p.percent || 0))) + "%";
+      detail.textContent = p.total ? (p.message + " · " + (p.downloaded / 1048576).toFixed(1) + " / " + (p.total / 1048576).toFixed(1) + " MB") : (p.message || "");
+      if (p.state === "failed") {
+        clearInterval(updatePollTimer); updatePollTimer = null;
+        document.getElementById("downloadUpdateBtn").disabled = false;
+        notify(p.message || "به‌روزرسانی انجام نشد", true);
+      } else if (p.state === "installing") {
+        clearInterval(updatePollTimer); updatePollTimer = null;
+        document.getElementById("downloadUpdateBtn").disabled = true;
+      }
+    } catch (e) {}
+  }
+
   async function downloadUpdate() {
     const btn = document.getElementById("downloadUpdateBtn");
     btn.disabled = true;
+    document.getElementById("downloadProgress").style.display = "grid";
+    document.getElementById("downloadProgressFill").style.width = "0%";
+    document.getElementById("downloadProgressPercent").textContent = "0%";
+    document.getElementById("downloadProgressDetail").textContent = "در حال آماده‌سازی دانلود امن…";
     try {
       const result = await window.pywebview.api.download_update();
-      notify(result.msg, !result.ok);
-      if (result.ok) document.getElementById("updateStatus").textContent =
-        "نسخه " + result.version + (result.installer ? " · نصاب در Downloads ذخیره شد؛ برنامه را ببند و Setup را اجرا کن." : " · فایل در Downloads ذخیره شد.");
+      if (!result.ok) { btn.disabled = false; notify(result.msg, true); return; }
+      notify("دانلود نسخه جدید آغاز شد");
+      if (updatePollTimer) clearInterval(updatePollTimer);
+      updatePollTimer = setInterval(pollUpdateProgress, 300);
+      pollUpdateProgress();
     } catch (e) {
-      notify("دانلود به‌روزرسانی ناموفق بود", true);
-    } finally {
-      btn.disabled = false;
+      btn.disabled = false; notify("شروع دانلود به‌روزرسانی ناموفق بود", true);
     }
   }
 
@@ -1222,25 +1277,18 @@ class Api:
             if not latest:
                 raise ValueError("Release tag is missing")
             assets = {a.get("name"): a for a in release.get("assets", [])}
-            setup_available = bool(
-                assets.get("NexoraPro-Setup.exe")
-                and assets.get("NexoraPro-Setup.exe.sha256")
-            )
-            portable_available = bool(
-                assets.get("NexoraPro.exe")
-                and assets.get("NexoraPro.exe.sha256")
-            )
-            is_update = _version_tuple(latest) > _version_tuple(current)
+            app_asset = assets.get("NexoraPro.exe")
+            sha_asset = assets.get("NexoraPro.exe.sha256")
+            available = bool(app_asset and (
+                re.fullmatch(r"sha256:[a-f0-9]{64}", str(app_asset.get("digest") or "").lower())
+                or sha_asset
+            ))
             return {
-                "ok": True,
-                "current_version": current,
-                "latest_version": latest,
-                "is_update": is_update,
-                "download_available": setup_available or portable_available,
-                "installer_available": setup_available,
+                "ok": True, "current_version": current, "latest_version": latest,
+                "is_update": _version_tuple(latest) > _version_tuple(current),
+                "download_available": available, "installer_available": False,
                 "release_url": release.get("html_url", ""),
-                "notes": str(release.get("body", ""))[:3000],
-                "msg": "به‌روزرسانی بررسی شد",
+                "notes": str(release.get("body", ""))[:3000], "msg": "به‌روزرسانی بررسی شد",
             }
         except urllib.error.HTTPError as exc:
             logging.warning("Update check HTTP error: %s", exc.code)
@@ -1250,83 +1298,156 @@ class Api:
             return {"ok": False, "msg": f"بررسی نسخه ناموفق بود ({type(exc).__name__})"}
 
     def download_update(self):
-        target_path = None
+        with UPDATE_LOCK:
+            if UPDATE_PROGRESS.get("state") in ("starting", "downloading", "verifying", "installing"):
+                return {"ok": False, "msg": "فرایند به‌روزرسانی از قبل در حال اجراست"}
+            UPDATE_PROGRESS.update({
+                "state": "starting", "percent": 0, "downloaded": 0, "total": 0,
+                "message": "در حال آماده‌سازی دانلود امن…", "version": "",
+            })
+        threading.Thread(target=self._download_update_worker, daemon=True).start()
+        return {"ok": True, "started": True, "msg": "دانلود نسخه جدید آغاز شد"}
+
+    def get_update_progress(self):
+        return _get_update_progress()
+
+    def _close_for_update(self):
+        time.sleep(1.0)
         try:
+            for window in list(webview.windows):
+                window.destroy()
+        except Exception:
+            pass
+        time.sleep(0.35)
+        os._exit(0)
+
+    def _download_update_worker(self):
+        partial_path = None
+        staged_path = None
+        try:
+            if sys.platform != "win32" or not getattr(sys, "frozen", False):
+                raise RuntimeError("به‌روزرسانی خودکار فقط در نسخه نصب‌شده ویندوز فعال است")
+
             release = self._latest_release()
             version = str(release.get("tag_name", "")).strip().lstrip("vV")
             assets = {a.get("name"): a for a in release.get("assets", [])}
-
-            installer_mode = bool(
-                assets.get("NexoraPro-Setup.exe")
-                and assets.get("NexoraPro-Setup.exe.sha256")
-            )
-            if installer_mode:
-                app_asset = assets["NexoraPro-Setup.exe"]
-                sha_asset = assets["NexoraPro-Setup.exe.sha256"]
-                output_name = "NexoraPro-Setup.exe"
-            else:
-                app_asset = assets.get("NexoraPro.exe")
-                sha_asset = assets.get("NexoraPro.exe.sha256")
-                output_name = "NexoraPro.exe"
-
-            if not app_asset or not sha_asset:
-                return {"ok": False, "msg": "فایل نصب و امضای SHA-256 در نسخه منتشرشده وجود ندارد"}
+            app_asset = assets.get("NexoraPro.exe")
+            sha_asset = assets.get("NexoraPro.exe.sha256")
+            if not app_asset:
+                raise ValueError("فایل اجرایی نسخه جدید در انتشار وجود ندارد")
 
             prefix = f"https://github.com/{GITHUB_REPO}/releases/download/"
             app_url = str(app_asset.get("browser_download_url", ""))
-            sha_url = str(sha_asset.get("browser_download_url", ""))
-            if not app_url.startswith(prefix) or not sha_url.startswith(prefix):
-                return {"ok": False, "msg": "نشانی دانلود معتبر نیست"}
+            if not app_url.startswith(prefix):
+                raise ValueError("نشانی دانلود معتبر نیست")
 
-            headers = {"User-Agent": "NexoraPro-Updater"}
-            # Prefer GitHub's SHA-256 digest from the release API. This avoids
-            # relying on a separately downloaded sidecar file and its encoding.
             digest = str(app_asset.get("digest") or "").strip().lower()
             digest_match = re.fullmatch(r"sha256:([a-f0-9]{64})", digest)
             if digest_match:
                 expected_hash = digest_match.group(1)
             else:
-                with urllib.request.urlopen(urllib.request.Request(sha_url, headers=headers), timeout=15) as response:
+                if not sha_asset:
+                    raise ValueError("امضای SHA-256 نسخه جدید موجود نیست")
+                sha_url = str(sha_asset.get("browser_download_url", ""))
+                if not sha_url.startswith(prefix):
+                    raise ValueError("نشانی فایل SHA-256 معتبر نیست")
+                headers = {"User-Agent": "NexoraPro-Updater"}
+                with urllib.request.urlopen(urllib.request.Request(sha_url, headers=headers), timeout=20) as response:
                     sha_bytes = response.read(4096)
-                # Accept UTF-8 (with or without BOM) and PowerShell UTF-16 sidecars.
                 if sha_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
                     sha_text = sha_bytes.decode("utf-16", errors="replace")
                 else:
                     sha_text = sha_bytes.decode("utf-8-sig", errors="replace")
-                expected_match = re.search(r"(?i)([a-f0-9]{64})", sha_text)
-                if not expected_match:
-                    return {"ok": False, "msg": "فایل صحت‌سنجی SHA-256 معتبر نیست"}
-                expected_hash = expected_match.group(1).lower()
+                match = re.search(r"(?i)([a-f0-9]{64})", sha_text)
+                if not match:
+                    raise ValueError("فایل صحت‌سنجی SHA-256 معتبر نیست")
+                expected_hash = match.group(1).lower()
 
-            downloads = Path.home() / "Downloads"
-            downloads.mkdir(parents=True, exist_ok=True)
-            target_path = downloads / output_name
-            with urllib.request.urlopen(urllib.request.Request(app_url, headers=headers), timeout=60) as response:
-                payload = response.read()
-            actual_hash = hashlib.sha256(payload).hexdigest()
-            if actual_hash.lower() != expected_hash:
-                return {"ok": False, "msg": "تطبیق SHA-256 ناموفق بود؛ فایل اجرا نشد و حذف شد"}
-            target_path.write_bytes(payload)
+            target_exe = Path(sys.executable).resolve()
+            if not target_exe.is_file():
+                raise FileNotFoundError("مسیر فایل اجرایی فعلی پیدا نشد")
+            update_dir = Path(tempfile.gettempdir()) / "NexoraProUpdate"
+            update_dir.mkdir(parents=True, exist_ok=True)
+            partial_path = update_dir / f"NexoraPro-{version}-{os.getpid()}.exe.part"
+            staged_path = update_dir / f"NexoraPro-{version}-{os.getpid()}.exe"
+            total = int(app_asset.get("size") or 0)
+            _set_update_progress(state="downloading", percent=0, downloaded=0, total=total,
+                                 message="در حال دانلود نسخه جدید…", version=version)
 
-            if installer_mode:
-                msg = f"نصاب نسخه {version} دانلود و صحت‌سنجی شد؛ برنامه را ببندید و فایل Setup را اجرا کنید"
-            else:
-                msg = f"نسخه قابل‌حمل {version} دانلود و صحت‌سنجی شد"
-            return {
-                "ok": True,
-                "version": version,
-                "path": str(target_path),
-                "installer": installer_mode,
-                "msg": msg,
-            }
+            headers = {"User-Agent": "NexoraPro-Updater", "Accept": "application/octet-stream"}
+            digest_calc = hashlib.sha256()
+            downloaded = 0
+            with urllib.request.urlopen(urllib.request.Request(app_url, headers=headers), timeout=90) as response:
+                with partial_path.open("wb") as output:
+                    while True:
+                        chunk = response.read(128 * 1024)
+                        if not chunk:
+                            break
+                        output.write(chunk)
+                        digest_calc.update(chunk)
+                        downloaded += len(chunk)
+                        percent = min(94, int(downloaded * 94 / total)) if total else 0
+                        _set_update_progress(state="downloading", percent=percent, downloaded=downloaded,
+                                             total=total, message="در حال دانلود نسخه جدید…", version=version)
+
+            if total and downloaded != total:
+                raise ValueError("حجم فایل دانلودشده با حجم اعلام‌شده مطابقت ندارد")
+            _set_update_progress(state="verifying", percent=96, downloaded=downloaded, total=total,
+                                 message="در حال بررسی صحت فایل دانلودشده…", version=version)
+            if not secrets.compare_digest(digest_calc.hexdigest(), expected_hash):
+                raise ValueError("تطبیق SHA-256 ناموفق بود؛ فایل جدید اجرا نخواهد شد")
+
+            os.replace(partial_path, staged_path)
+            partial_path = None
+
+            def ps_quote(value):
+                return "'" + str(value).replace("'", "''") + "'"
+
+            script_path = update_dir / f"install-update-{os.getpid()}.ps1"
+            log_path = update_dir / f"update-{os.getpid()}.log"
+            elevated_flag = "$true" if is_admin() else "$false"
+            script = f"""$ErrorActionPreference = 'Stop'
+$oldPid = {os.getpid()}
+$staged = {ps_quote(staged_path)}
+$target = {ps_quote(target_exe)}
+$log = {ps_quote(log_path)}
+$elevated = {elevated_flag}
+try {{
+    while (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 350 }}
+    Copy-Item -LiteralPath $staged -Destination $target -Force
+    if (!(Test-Path -LiteralPath $target)) {{ throw 'Updated executable was not installed.' }}
+    if ($elevated) {{ Start-Process -FilePath $target -Verb RunAs }}
+    else {{ Start-Process -FilePath $target }}
+    Start-Sleep -Milliseconds 900
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+}} catch {{
+    $_ | Out-File -FilePath $log -Append -Encoding utf8
+    if (Test-Path -LiteralPath $target) {{ Start-Process -FilePath $target }}
+}}
+"""
+            script_path.write_text(script, encoding="utf-8")
+            subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(script_path)],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True,
+            )
+            _set_update_progress(state="installing", percent=100, downloaded=downloaded, total=total,
+                                 message=f"نسخه {version} آماده نصب است؛ برنامه اکنون بسته و دوباره اجرا می‌شود…",
+                                 version=version)
+            threading.Thread(target=self._close_for_update, daemon=True).start()
         except Exception as exc:
-            logging.exception("Update download failed")
-            if target_path and target_path.exists():
-                try:
-                    target_path.unlink()
-                except OSError:
-                    pass
-            return {"ok": False, "msg": f"دانلود نسخه جدید انجام نشد ({type(exc).__name__})"}
+            logging.exception("Automatic update failed")
+            for path in (partial_path, staged_path):
+                if path and path.exists():
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
+            _set_update_progress(state="failed", percent=0,
+                                 message=f"به‌روزرسانی انجام نشد ({type(exc).__name__})",
+                                 version=UPDATE_PROGRESS.get("version", ""))
+
+    def get_update_progress(self):
+        return _get_update_progress()
 
     def scan_game(self, key):
         servers = GAME_DNS.get(key, GAME_DNS["cs2"])["servers"]
