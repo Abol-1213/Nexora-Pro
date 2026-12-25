@@ -530,6 +530,20 @@ HTML_UI = r"""<!DOCTYPE html>
   .kpi-val { font-size:18px; }
   .btn { border-radius:12px; }
   .btn-gold { background:linear-gradient(135deg,#ffe27a,#d99a08 55%,#facc15); }
+  #tab-games { grid-template-columns: minmax(245px, 292px) minmax(0,1fr); gap:14px; }
+  #tab-games > .hero-banner { grid-column:1 / -1; }
+  #tab-games > :not(.hero-banner):not(.dashboard-vip-card) { grid-column:2; min-width:0; }
+  .dashboard-vip-card { grid-column:1; grid-row:2 / span 4; align-self:stretch; min-height:100%; padding:24px 19px; display:flex; flex-direction:column; align-items:center; text-align:center; border-radius:18px; border:1px solid rgba(250,204,21,.58); background:radial-gradient(circle at 50% 0%,rgba(250,204,21,.20),transparent 42%),linear-gradient(155deg,#17140d,#090a0d 68%); box-shadow:0 16px 42px rgba(0,0,0,.4),inset 0 0 26px rgba(250,204,21,.035); }
+  .dashboard-vip-crown { font-size:42px; line-height:1; color:#ffdc70; text-shadow:0 0 24px rgba(250,204,21,.5); margin:5px 0 12px; }
+  .dashboard-vip-label { font-size:10px; font-weight:900; letter-spacing:2px; color:var(--gold); }
+  .dashboard-vip-title { font-size:20px; font-weight:950; color:#ffe08a; margin-top:7px; }
+  .dashboard-vip-card p { color:#cbd5e1; font-size:11px; line-height:2; margin:9px 0 13px; }
+  .dashboard-vip-card ul { list-style:none; padding:0; margin:0 0 18px; width:100%; display:grid; gap:12px; text-align:right; }
+  .dashboard-vip-card li { color:#e5e7eb; font-size:11px; }
+  .dashboard-vip-card li::before { content:"✓"; color:#111; background:var(--gold); border-radius:50%; width:19px; height:19px; display:inline-grid; place-items:center; margin-left:8px; font-weight:900; }
+  .dashboard-vip-card .btn { width:100%; margin-top:auto; }
+  .dashboard-vip-foot { color:#d5a92f; font-size:9px; font-weight:900; letter-spacing:1.4px; margin-top:17px; }
+  @media (max-width:1000px) { #tab-games {grid-template-columns:1fr;} #tab-games > .hero-banner,#tab-games > :not(.hero-banner):not(.dashboard-vip-card) {grid-column:1;} .dashboard-vip-card {grid-column:1;grid-row:auto;min-height:0;} }
   .account-pill { background:linear-gradient(145deg,#191a1f,#0e0f13); border-color:rgba(250,204,21,.16); }
   .game-item img { width:78px; height:48px; }
   @media (max-width:900px) { .sidebar { width:205px; } .body { padding:14px; } .hero-banner {height:170px;} }
@@ -840,6 +854,20 @@ HTML_UI = r"""<!DOCTYPE html>
             </div>
           </div>
         </div>
+
+        <aside class="dashboard-vip-card">
+          <div class="dashboard-vip-crown">♛</div>
+          <div class="dashboard-vip-label">NEXORA PREMIUM</div>
+          <div class="dashboard-vip-title">عضویت ویژه VIP</div>
+          <p>تجربه‌ای کامل‌تر برای مدیریت اتصال و پروفایل‌های شبکه</p>
+          <ul>
+            <li>دسترسی به امکانات VIP</li>
+            <li>پروفایل‌های تکمیلی DNS</li>
+            <li>ابزارهای بیشتر برای اتصال</li>
+          </ul>
+          <button class="btn btn-gold" onclick="openTab('vip', document.querySelector('.nav[data-title=&quot;VIP&quot;]'))">مشاهده امکانات VIP ◈</button>
+          <div class="dashboard-vip-foot">PLAY BETTER · CONNECT FASTER</div>
+        </aside>
 
         <div class="kpi-grid">
           <div class="kpi"><div class="kpi-label">بهترین پینگ</div><div class="kpi-val" id="kpiBest">--</div></div>
