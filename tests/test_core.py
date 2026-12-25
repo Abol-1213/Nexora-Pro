@@ -62,6 +62,23 @@ class CoreTests(unittest.TestCase):
             conn.close()
             self.assertEqual(row, ("keep@example.com", 1))
 
+    def test_update_controls_live_only_inside_settings_tab(self):
+        html = app.HTML_UI
+        settings_pos = html.index('<div id="tab-settings"')
+        games_pos = html.index('<div id="tab-games"')
+        update_pos = html.index('id="checkUpdateBtn"')
+        download_pos = html.index('id="downloadUpdateBtn"')
+        self.assertGreater(settings_pos, games_pos)
+        self.assertGreater(update_pos, settings_pos)
+        self.assertGreater(download_pos, settings_pos)
+        self.assertNotIn('id="checkUpdateBtn"', html[games_pos:settings_pos])
+
+    def test_game_art_mapping_prefers_bundled_svg_covers(self):
+        import inspect
+        art_function = inspect.getsource(app.get_game_art_uri)
+        for key in ("cs2.svg", "valorant.svg", "cod.svg", "general.svg"):
+            self.assertIn(key, art_function)
+
     def test_smtp_465_uses_implicit_ssl(self):
         smtp = MagicMock()
         smtp.__enter__.return_value = smtp

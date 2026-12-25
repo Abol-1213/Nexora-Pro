@@ -126,7 +126,7 @@ def load_smtp_config():
 
 def read_file_data_uri(path: str) -> str:
     ext = os.path.splitext(path)[1].lower()
-    mime = "image/png" if ext == ".png" else ("image/x-icon" if ext == ".ico" else "image/jpeg")
+    mime = "image/svg+xml" if ext == ".svg" else ("image/png" if ext == ".png" else ("image/x-icon" if ext == ".ico" else "image/jpeg"))
     with open(path, "rb") as f:
         b64 = base64.b64encode(f.read()).decode("ascii")
     return f"data:{mime};base64,{b64}"
@@ -170,10 +170,10 @@ def get_logo_data_uri() -> str:
 
 def get_game_art_uri(key: str) -> str:
     mapping = {
-        "cs2": ("cs2.jpg", "cs2.png", "cs2.webp"),
-        "valorant": ("valorant.jpg", "valorant.png", "valorant.webp"),
-        "cod": ("cod.jpg", "cod.png", "cod.webp"),
-        "general": ("general.jpg", "general.png", "store.jpg", "store.png"),
+        "cs2": ("cs2.svg", "cs2.jpg", "cs2.png", "cs2.webp"),
+        "valorant": ("valorant.svg", "valorant.jpg", "valorant.png", "valorant.webp"),
+        "cod": ("cod.svg", "cod.jpg", "cod.png", "cod.webp"),
+        "general": ("general.svg", "general.jpg", "general.png", "store.jpg", "store.png"),
     }
     p = find_asset_path(mapping.get(key, ()))
     if p:

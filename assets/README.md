@@ -1,11 +1,5 @@
-# Optional artwork
+# Bundled game artwork
 
-Place the original application artwork in this folder using these names:
+The application includes offline SVG covers for Counter-Strike 2, Valorant, Call of Duty, and the general gaming hub. They are original, lightweight vector illustrations and are embedded into the Windows executable by the GitHub Actions build.
 
-- `cs2.jpg`
-- `valorant.jpg`
-- `cod.jpg`
-- `general.jpg`
-- `nexora.ico`
-
-The application has built-in fallback artwork if these files are not present. The public source repository omits the original binary artwork and prebuilt executable; add assets only when you have distribution rights.
+Optional raster artwork with the same base names can be placed here; the SVG covers are used first so the default installer always displays a complete set of game images.
