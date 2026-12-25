@@ -121,12 +121,20 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn("NEXORA PRO CONTROL CENTER", html)
         self.assertNotIn("GitHub", html)
 
-    def test_vip_ui_does_not_claim_private_nexora_nodes(self):
+    def test_account_and_email_verification_ui_are_removed(self):
         html = app.HTML_UI
-        self.assertIn("پروفایل‌های تکمیلی DNS", html)
-        self.assertIn("پاسخ ICMP", html)
-        self.assertNotIn("نودهای اختصاصی", html)
-        self.assertNotIn("VIP RADAR", html)
+        for marker in ('حساب کاربری', 'ثبت‌نام و ارسال کد', 'کد تایید ۶ رقمی',
+                       'ارسال مجدد کد تایید', 'id="tab-account"', 'id="accEmail"',
+                       'function signupAcc', 'function loginAcc', 'function verifyAcc'):
+            self.assertNotIn(marker, html)
+
+    def test_account_dependent_vip_ui_is_hidden_until_central_auth_exists(self):
+        html = app.HTML_UI
+        self.assertNotIn('id="tab-vip"', html)
+        self.assertNotIn('data-title="VIP"', html)
+        self.assertIn('id="tab-games"', html)
+        self.assertIn('id="tab-settings"', html)
+        self.assertIn('id="tab-about"', html)
 
     def test_smtp_config_is_imported_from_legacy_dist_zip(self):
         import json
