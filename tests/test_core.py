@@ -80,7 +80,22 @@ class CoreTests(unittest.TestCase):
             self.assertIn(key, art_function)
         self.assertIn("cs2.svg", art_function)
         self.assertLess(art_function.index("cs2.jpg"), art_function.index("cs2.svg"))
+        self.assertIn("remote_art", art_function)
+        self.assertIn("img.nvidiagrid.net", art_function)
 
+    def test_single_instance_guard_is_present(self):
+        import inspect
+        self.assertIn("CreateMutexW", inspect.getsource(app.acquire_single_instance))
+        self.assertIn("activate_existing_window", inspect.getsource(app.acquire_single_instance))
+        self.assertIn("SetForegroundWindow", inspect.getsource(app.activate_existing_window))
+
+    def test_admin_elevation_is_requested_in_windows_build(self):
+        import inspect
+        self.assertIn("ShellExecuteW", inspect.getsource(app.ensure_admin))
+        workflow = (ROOT / ".github" / "workflows" / "release-windows.yml").read_text(encoding="utf-8")
+        self.assertIn("--uac-admin", workflow)
+        installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
+        self.assertIn("PrivilegesRequired=admin", installer)
     def test_settings_hides_internal_maintenance_details(self):
         html = app.HTML_UI
         self.assertNotIn("اطلاعات و راهنما", html)
