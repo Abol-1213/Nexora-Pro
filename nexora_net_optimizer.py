@@ -500,6 +500,29 @@ HTML_UI = r"""<!DOCTYPE html>
     --err: #f87171;
   }
   * { box-sizing: border-box; font-family: "Vazirmatn", sans-serif; }
+  /* 1.0.5 premium dashboard polish */
+  body { direction: ltr; background-color:#07080c; }
+  .sidebar, .main { direction: rtl; }
+  .sidebar { width: 248px; padding: 22px 16px; background:linear-gradient(180deg,#090a0d 0%,#101116 100%); border-left:0; border-right:1px solid rgba(250,204,21,.15); }
+  .brand { min-height:76px; gap:14px; padding:4px 8px 20px; margin-bottom:12px; }
+  .logo-img { width:58px; height:58px; border-radius:15px; object-fit:contain; padding:3px; border:1px solid rgba(250,204,21,.55); box-shadow:0 0 26px rgba(250,204,21,.22); }
+  .nav { min-height:54px; padding:13px 16px; font-size:14px; border:1px solid transparent; }
+  .nav.active { background:linear-gradient(100deg,rgba(250,204,21,.18),rgba(250,204,21,.035)); border-color:rgba(250,204,21,.24); box-shadow:inset -3px 0 0 var(--gold),0 8px 24px rgba(0,0,0,.2); }
+  .top { min-height:62px; padding:14px 26px; background:rgba(8,9,13,.92); }
+  .body { padding:20px 26px 26px; background:linear-gradient(180deg,rgba(255,255,255,.012),transparent 40%); }
+  .hero-banner { height:205px; border-radius:18px; border-color:rgba(250,204,21,.42); box-shadow:0 18px 44px rgba(0,0,0,.48),0 0 28px rgba(250,204,21,.055); }
+  .hero-overlay { background:linear-gradient(90deg,rgba(5,6,9,.84),rgba(5,6,9,.12) 72%,rgba(5,6,9,.08)); padding:0 30px; }
+  .hero-title { font-size:27px; text-shadow:0 4px 20px #000; }
+  .card,.kpi { background:linear-gradient(145deg,rgba(23,25,32,.97),rgba(12,14,19,.97)); border-color:rgba(255,255,255,.105); box-shadow:0 12px 30px rgba(0,0,0,.2); }
+  .card { border-radius:17px; }
+  .kpi { border-radius:15px; padding:15px 17px; }
+  .kpi-val { font-size:18px; }
+  .btn { border-radius:12px; }
+  .btn-gold { background:linear-gradient(135deg,#ffe27a,#d99a08 55%,#facc15); }
+  .account-pill { background:linear-gradient(145deg,#191a1f,#0e0f13); border-color:rgba(250,204,21,.16); }
+  .game-item img { width:78px; height:48px; }
+  @media (max-width:900px) { .sidebar { width:205px; } .body { padding:14px; } .hero-banner {height:170px;} }
+  @media (max-width:680px) { .sidebar { width:160px; padding:10px 8px; } .nav {font-size:12px;min-height:46px;} .logo-img {width:44px;height:44px;} .top {padding:10px 12px;} }
   body {
     margin: 0; height: 100vh; display: flex; color: var(--text); overflow: hidden;
     background:
