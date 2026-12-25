@@ -35,7 +35,7 @@ DNS changes still require launching the installed app with **Run as administrato
 
 ## Online updates
 
-The app checks the latest stable GitHub Release in `Abol-1213/Nexora-Pro`. A release must include `NexoraPro.exe` and `NexoraPro.exe.sha256`. The app prefers the Setup installer, verifies its SHA-256, and saves it to Downloads. Close Nexora Pro and run the downloaded Setup file to upgrade; user data is kept separately.
+The app checks the latest stable GitHub Release in `Abol-1213/Nexora-Pro`. It streams `NexoraPro.exe` directly into a temporary staging folder, shows live download progress, verifies the GitHub SHA-256 digest (or checksum sidecar fallback), then closes the running app, replaces its executable, and relaunches the updated version automatically. No Setup file or manual installer step is presented during in-app updates. User data remains in `%LOCALAPPDATA%\\NexoraPro`.
 
 Push a matching version tag (for example `v1.0.0`) to trigger the Windows release workflow. Keep `APP_VERSION` in the source and `VERSION` in sync. GitHub Actions builds the EXE and attaches its checksum.
 
