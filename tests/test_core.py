@@ -73,11 +73,50 @@ class CoreTests(unittest.TestCase):
         self.assertGreater(download_pos, settings_pos)
         self.assertNotIn('id="checkUpdateBtn"', html[games_pos:settings_pos])
 
-    def test_game_art_mapping_prefers_bundled_svg_covers(self):
+    def test_game_art_mapping_prefers_raster_covers_with_svg_fallback(self):
         import inspect
         art_function = inspect.getsource(app.get_game_art_uri)
-        for key in ("cs2.svg", "valorant.svg", "cod.svg", "general.svg"):
+        for key in ("cs2.jpg", "valorant.jpg", "cod.jpg", "general.jpg"):
             self.assertIn(key, art_function)
+        self.assertIn("cs2.svg", art_function)
+        self.assertLess(art_function.index("cs2.jpg"), art_function.index("cs2.svg"))
+
+    def test_settings_hides_internal_maintenance_details(self):
+        html = app.HTML_UI
+        self.assertNotIn("اطلاعات و راهنما", html)
+        self.assertNotIn("settings-footnote", html)
+        self.assertNotIn("NEXORA PRO CONTROL CENTER", html)
+        self.assertNotIn("GitHub", html)
+
+    def test_vip_ui_does_not_claim_private_nexora_nodes(self):
+        html = app.HTML_UI
+        self.assertIn("پروفایل‌های تکمیلی DNS", html)
+        self.assertIn("پاسخ ICMP", html)
+        self.assertNotIn("نودهای اختصاصی", html)
+        self.assertNotIn("VIP RADAR", html)
+
+    def test_smtp_config_is_imported_from_legacy_dist_zip(self):
+        import json
+        import zipfile
+        with tempfile.TemporaryDirectory() as temp_dir:
+            home = Path(temp_dir)
+            downloads = home / "Downloads"
+            downloads.mkdir()
+            archive_path = downloads / "dist.zip"
+            config = {"host": "smtp.example.com", "port": 587,
+                      "username": "nexora@example.com", "password": "test-only-password",
+                      "sender": "nexora@example.com", "use_tls": True}
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("dist/nexora_smtp.json", json.dumps(config))
+            user_data = home / "AppData" / "NexoraPro"
+            with patch.object(app.Path, "home", return_value=home), \\
+                 patch.object(app, "USER_DATA_DIR", str(user_data)), \\
+                 patch.object(app, "BASE_DIR", str(home / "Programs" / "NexoraPro")), \\
+                 patch("os.getcwd", return_value=str(home / "Programs")):
+                path = app.find_smtp_config()
+            self.assertEqual(Path(path), user_data / "nexora_smtp.json")
+            with open(path, "r", encoding="utf-8") as file:
+                self.assertEqual(json.load(file), config)
 
     def test_smtp_465_uses_implicit_ssl(self):
         smtp = MagicMock()

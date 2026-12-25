@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff0b5"/><stop offset=".24" stop-color="#f8d36e"/><stop offset=".58" stop-color="#bd8421"/><stop offset="1" stop-color="#fff0a0"/></linearGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f5f7fb"/><stop offset=".45" stop-color="#8d9aad"/><stop offset="1" stop-color="#333d4b"/></linearGradient>
+<linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#28313f"/><stop offset="1" stop-color="#080b12"/></linearGradient>
+<filter id="glow"><feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<path d="M92 121 256 46l164 75v207L256 465 92 328Z" fill="#080b11" stroke="#283342" stroke-width="8"/>
+<path d="M110 133 256 67l146 66v184L256 428 110 317Z" fill="url(#shade)" stroke="url(#gold)" stroke-width="5"/>
+<path d="M146 337V164l38-19 139 164V164l43-22v197l-39 21-139-165v119Z" fill="url(#steel)" stroke="url(#gold)" stroke-width="7" stroke-linejoin="round"/>
+<path d="M184 145 323 309l43 30-42 21-140-165Z" fill="url(#gold)" opacity=".93"/>
+<path d="M146 164 184 145v190l-38 2Z" fill="#1a2431" opacity=".72"/>
+<path d="M323 164 366 142v197l-42 22Z" fill="#0c121c" opacity=".82"/>
+<path d="M116 132 256 68l140 64" fill="none" stroke="#f8d36e" stroke-width="2" opacity=".55"/>
+<path d="M106 318 256 428l150-110" fill="none" stroke="#38bdf8" stroke-width="3" opacity=".65" filter="url(#glow)"/>
+<circle cx="256" cy="256" r="205" fill="none" stroke="#d3a43a" stroke-width="1.5" opacity=".18"/>
+<path d="M95 218h18M399 294h18" stroke="#38bdf8" stroke-width="3" opacity=".7"/>
+</svg>

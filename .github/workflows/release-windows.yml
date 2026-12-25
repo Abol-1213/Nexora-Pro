@@ -37,6 +37,13 @@ jobs:
           if ($source -notmatch 'APP_VERSION = "([0-9.]+)"') { throw "APP_VERSION was not found" }
           if (("v" + $matches[1]) -ne $env:GITHUB_REF_NAME) { throw "APP_VERSION does not match release tag" }
 
+      - name: Read app version
+        id: app_version
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          "version=$version" >> $env:GITHUB_OUTPUT
+
       - name: Compile-check source
         run: python -m py_compile nexora_net_optimizer.py
 
@@ -87,6 +94,20 @@ jobs:
             installer-output/NexoraPro-Setup.exe.sha256
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish stable release from main
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.app_version.outputs.version }}
+          target_commitish: main
+          generate_release_notes: true
+          overwrite_files: true
+          files: |
+            dist/NexoraPro.exe
+            dist/NexoraPro.exe.sha256
+            installer-output/NexoraPro-Setup.exe
+            installer-output/NexoraPro-Setup.exe.sha256
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')

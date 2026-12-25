@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import ssl
+import zipfile
 import logging
 import re
 import smtplib
@@ -53,7 +54,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -89,18 +90,75 @@ def _version_tuple(value):
 
 
 def find_smtp_config():
-    candidates = [
-        os.path.join(USER_DATA_DIR, "nexora_smtp.json"),
-        os.path.join(BASE_DIR, "nexora_smtp.json"),
-        os.path.join(os.getcwd(), "nexora_smtp.json"),
+    """Find a private SMTP profile and migrate it into per-user app data."""
+    target = os.path.join(USER_DATA_DIR, "nexora_smtp.json")
+    explicit = os.environ.get("NEXORA_SMTP_CONFIG", "").strip()
+    home = Path.home()
+    downloads, desktop = home / "Downloads", home / "Desktop"
+    search_dirs = [
+        Path(USER_DATA_DIR), Path(BASE_DIR), Path(BASE_DIR) / "dist",
+        Path(os.getcwd()), Path(os.getcwd()) / "dist",
+        downloads / "dist", desktop / "dist",
+        Path(os.environ.get("APPDATA", "")) / "NexoraPro" if os.environ.get("APPDATA") else None,
     ]
-    for path in candidates:
-        if os.path.isfile(path):
+    candidates = []
+    if explicit:
+        candidates.append(Path(os.path.expandvars(os.path.expanduser(explicit))))
+    candidates.extend(d / "nexora_smtp.json" for d in search_dirs if d is not None)
+    target_abs = os.path.normcase(os.path.abspath(target))
+    for candidate in candidates:
+        path = str(candidate)
+        if not candidate.is_file():
+            continue
+        if os.path.normcase(os.path.abspath(path)) == target_abs:
             return path
+        try:
+            os.makedirs(USER_DATA_DIR, exist_ok=True)
+            shutil.copy2(path, target)
+            logging.info("Migrated existing mail settings into the user profile")
+            return target
+        except OSError:
+            return path
+    archives = [
+        Path(BASE_DIR).parent / "dist.zip", Path(os.getcwd()) / "dist.zip",
+        downloads / "dist.zip", desktop / "dist.zip",
+    ]
+    if downloads.is_dir():
+        archives.extend(p for p in downloads.glob("*.zip") if "nexora" in p.name.lower())
+    if desktop.is_dir():
+        archives.extend(p for p in desktop.glob("*.zip") if "nexora" in p.name.lower())
+    seen = set()
+    for archive_path in archives:
+        archive_key = os.path.normcase(os.path.abspath(str(archive_path)))
+        if archive_key in seen or not archive_path.is_file():
+            continue
+        seen.add(archive_key)
+        try:
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                members = [name for name in archive.namelist()
+                           if name.replace("\\", "/").rsplit("/", 1)[-1].lower() == "nexora_smtp.json"]
+                if not members:
+                    continue
+                member = next((name for name in members if name.replace("\\", "/").lower().endswith("dist/nexora_smtp.json")), members[0])
+                if archive.getinfo(member).file_size > 65536:
+                    continue
+                raw = archive.read(member)
+                config = json.loads(raw.decode("utf-8-sig"))
+                if not isinstance(config, dict) or not all(str(config.get(k, "")).strip() for k in ("host", "username", "password")):
+                    continue
+                os.makedirs(USER_DATA_DIR, exist_ok=True)
+                temporary = target + ".tmp"
+                with open(temporary, "wb") as file:
+                    file.write(raw)
+                os.replace(temporary, target)
+                logging.info("Imported existing mail settings from a legacy distribution archive")
+                return target
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile, json.JSONDecodeError):
+            logging.warning("Could not import a legacy mail settings archive")
     return None
 
 
-def load_smtp_config():
+def load_smtp_config()
     cfg_path = find_smtp_config()
     if cfg_path:
         with open(cfg_path, "r", encoding="utf-8") as f:
@@ -126,23 +184,34 @@ def load_smtp_config():
 
 def read_file_data_uri(path: str) -> str:
     ext = os.path.splitext(path)[1].lower()
-    mime = "image/svg+xml" if ext == ".svg" else ("image/png" if ext == ".png" else ("image/x-icon" if ext == ".ico" else "image/jpeg"))
+    mime = {
+        ".svg": "image/svg+xml", ".png": "image/png",
+        ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".webp": "image/webp", ".ico": "image/x-icon",
+    }.get(ext, "application/octet-stream")
     with open(path, "rb") as f:
         b64 = base64.b64encode(f.read()).decode("ascii")
     return f"data:{mime};base64,{b64}"
 
 
 def find_asset_path(names) -> str:
-    search_dirs = [BASE_DIR, os.path.join(BASE_DIR, "assets")]
+    search_dirs = [
+        os.path.join(USER_DATA_DIR, "assets"), os.path.join(BASE_DIR, "assets"),
+        BASE_DIR, os.path.join(os.getcwd(), "assets"), os.getcwd(),
+    ]
     if hasattr(sys, "_MEIPASS"):
         search_dirs.insert(0, os.path.join(sys._MEIPASS, "assets"))
-        search_dirs.insert(0, sys._MEIPASS)
-    search_dirs.append("D:\\")
-    for d in search_dirs:
+        search_dirs.insert(1, sys._MEIPASS)
+    seen = set()
+    for directory in search_dirs:
+        key = os.path.normcase(os.path.abspath(directory))
+        if key in seen:
+            continue
+        seen.add(key)
         for fname in names:
-            p = os.path.join(d, fname)
-            if os.path.exists(p):
-                return p
+            path = os.path.join(directory, fname)
+            if os.path.isfile(path):
+                return path
     return ""
 
 
@@ -159,7 +228,7 @@ def make_solid_png_uri(r: int, g: int, b: int) -> str:
 
 
 def get_logo_data_uri() -> str:
-    p = find_asset_path(("86130e4a.jpeg", "0c7551da.jpeg", "logo.png", "logo.jpg", "nexora.ico"))
+    p = find_asset_path(("nexora-logo.svg", "nexora-logo.png", "logo.png", "logo.jpg", "nexora.ico"))
     if p:
         try:
             return read_file_data_uri(p)
@@ -169,11 +238,12 @@ def get_logo_data_uri() -> str:
 
 
 def get_game_art_uri(key: str) -> str:
+    # Prefer real raster covers in WebView2; keep SVG artwork as an offline fallback.
     mapping = {
-        "cs2": ("cs2.svg", "cs2.jpg", "cs2.png", "cs2.webp"),
-        "valorant": ("valorant.svg", "valorant.jpg", "valorant.png", "valorant.webp"),
-        "cod": ("cod.svg", "cod.jpg", "cod.png", "cod.webp"),
-        "general": ("general.svg", "general.jpg", "general.png", "store.jpg", "store.png"),
+        "cs2": ("cs2.jpg", "cs2.webp", "cs2.png", "cs2.svg"),
+        "valorant": ("valorant.jpg", "valorant.webp", "valorant.png", "valorant.svg"),
+        "cod": ("cod.jpg", "cod.webp", "cod.png", "cod.svg"),
+        "general": ("general.jpg", "general.webp", "general.png", "store.jpg", "store.png", "general.svg"),
     }
     p = find_asset_path(mapping.get(key, ()))
     if p:
@@ -274,12 +344,12 @@ GAME_DNS = {
 }
 
 VIP_SERVERS = [
-    {"name": "Nexora Shield Frankfurt", "primary": "1.1.1.1", "secondary": "9.9.9.9", "tier": "VIP-EU"},
-    {"name": "Nexora Zero-Jitter EU", "primary": "8.8.8.8", "secondary": "1.0.0.1", "tier": "VIP-EU"},
-    {"name": "Nexora Guard DNS", "primary": "94.140.14.14", "secondary": "208.67.222.222", "tier": "VIP-GUARD"},
-    {"name": "Nexora Phantom Anycast", "primary": "45.90.28.0", "secondary": "76.76.2.2", "tier": "VIP-ULTRA"},
-    {"name": "Nexora Apex Route", "primary": "146.66.152.1", "secondary": "4.2.2.1", "tier": "VIP-APEX"},
-    {"name": "Nexora Hybrid Bypass", "primary": "178.22.122.100", "secondary": "1.1.1.1", "tier": "VIP-HYBRID"},
+    {"name": "Cloudflare DNS", "primary": "1.1.1.1", "secondary": "1.0.0.1"},
+    {"name": "Google Public DNS", "primary": "8.8.8.8", "secondary": "8.8.4.4"},
+    {"name": "Quad9 DNS", "primary": "9.9.9.9", "secondary": "149.112.112.112"},
+    {"name": "AdGuard DNS", "primary": "94.140.14.14", "secondary": "94.140.15.15"},
+    {"name": "OpenDNS", "primary": "208.67.222.222", "secondary": "208.67.220.220"},
+    {"name": "NextDNS", "primary": "45.90.28.0", "secondary": "45.90.30.0"},
 ]
 
 
@@ -319,7 +389,8 @@ def send_otp_email(email: str, code: str):
     try:
         cfg, _ = load_smtp_config()
         if not cfg:
-            return False, "تنظیمات ایمیل موجود نیست؛ فایل SMTP یا متغیرهای محیطی را تنظیم کنید"
+            logging.warning("SMTP configuration is not available; the verification email was not sent")
+            return False, "ارسال کد تأیید در حال حاضر امکان‌پذیر نیست؛ لطفاً بعداً دوباره تلاش کنید"
 
         host = str(cfg.get("host", "")).strip()
         port = int(cfg.get("port", 587))
@@ -534,9 +605,10 @@ HTML_UI = r"""<!DOCTYPE html>
     display: flex; align-items: center; gap: 10px; transition: .15s;
   }
   .game-item img {
-    width: 64px; height: 36px; border-radius: 6px; object-fit: cover;
-    object-position: center 22%; flex-shrink: 0; background: #0d1017;
-  }
+     width: 64px; height: 36px; border-radius: 7px; object-fit: cover;
+     object-position: center center; flex-shrink: 0; background: #0d1017;
+     border: 1px solid rgba(255,255,255,.08);
+   }
   .game-item:hover, .game-item.selected { background: var(--gold-soft); border-color: rgba(250,204,21,.4); color: var(--gold); }
 
   .scan-bar {
@@ -576,9 +648,39 @@ HTML_UI = r"""<!DOCTYPE html>
   .full-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr); gap: 16px; align-items: start; }
   .vip-gate-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); gap: 16px; align-items: stretch; }
   .stat-tile {
-    background: rgba(255,255,255,0.025); border: 1px solid var(--line);
-    border-radius: 12px; padding: 14px 16px;
-  }
+     background: rgba(255,255,255,0.025); border: 1px solid var(--line);
+     border-radius: 12px; padding: 14px 16px;
+   }
+   .vip-shell { display: grid; gap: 16px; max-width: 940px; margin: 0 auto; }
+   .vip-gate-card { display: grid; grid-template-columns: 150px minmax(0,1fr); gap: 24px; align-items: center; padding: 28px; background: radial-gradient(circle at 12% 18%, rgba(250,204,21,.16), transparent 34%), linear-gradient(145deg, #171c28, #10141d 72%); border-color: rgba(250,204,21,.28); }
+   .vip-emblem { width: 128px; height: 128px; display: grid; place-items: center; position: relative; border-radius: 34px; color: #17120a; font-size: 31px; font-weight: 1000; letter-spacing: 1px; background: linear-gradient(145deg, #ffe9a3, #d7a52b 55%, #8d5c12); box-shadow: 0 18px 42px rgba(0,0,0,.32), 0 0 30px rgba(250,204,21,.18); transform: rotate(-4deg); }
+   .vip-emblem::before { content: ""; position: absolute; inset: 7px; border: 1px solid rgba(32,23,5,.42); border-radius: 28px; }
+   .vip-emblem::after { content: ""; position: absolute; width: 44px; height: 4px; bottom: 23px; border-radius: 4px; background: rgba(32,23,5,.42); }
+   .vip-copy { display: grid; gap: 11px; min-width: 0; }
+   .vip-kicker { color: var(--gold); font-size: 10px; font-weight: 900; letter-spacing: 2px; }
+   .vip-title { margin: 0; font-size: 23px; font-weight: 950; }
+   .vip-description { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.95; }
+   .vip-feature-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; margin: 3px 0; }
+   .vip-feature { padding: 11px 12px; border: 1px solid rgba(255,255,255,.075); background: rgba(255,255,255,.025); border-radius: 11px; display: grid; gap: 4px; }
+   .vip-feature strong { color: var(--gold); font-size: 14px; font-weight: 900; }
+   .vip-feature span { color: var(--muted); font-size: 10px; line-height: 1.7; }
+   .vip-activation { display: flex; gap: 9px; align-items: center; margin-top: 4px; }
+   .vip-activation input { margin: 0; min-width: 0; }
+   .vip-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 17px 19px; border-bottom: 1px solid var(--line); }
+   .vip-panel-title { font-size: 16px; font-weight: 900; }
+   .vip-panel-subtitle { color: var(--muted); font-size: 11px; margin-top: 4px; }
+   .vip-active-pill { color: #86efac; background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.24); border-radius: 999px; padding: 6px 11px; font-size: 10px; font-weight: 900; }
+   .vip-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; padding: 13px 16px; }
+   .vip-note { color: var(--muted); font-size: 10px; line-height: 1.8; padding: 0 17px 14px; }
+   .vip-panel .scan-bar { margin: 0 16px 12px !important; }
+   @media (max-width: 700px) {
+     .vip-gate-card { grid-template-columns: 1fr; justify-items: start; padding: 20px; }
+     .vip-emblem { width: 84px; height: 84px; border-radius: 24px; font-size: 23px; }
+     .vip-emblem::before { border-radius: 18px; }
+     .vip-emblem::after { bottom: 14px; width: 30px; }
+     .vip-feature-grid, .vip-summary { grid-template-columns: 1fr; }
+     .vip-activation { align-items: stretch; flex-direction: column; }
+   }
   .btn {
     background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
     padding: 10px 16px; border-radius: 11px; font-size: 13px; font-weight: 700;
@@ -611,27 +713,19 @@ HTML_UI = r"""<!DOCTYPE html>
   }
   input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(250,204,21,.12); }
 
-  .settings-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, .85fr); gap: 14px; align-items: start; }
-  .settings-main-card, .settings-side-card { min-height: 270px; }
-  .settings-eyebrow { color: var(--gold); letter-spacing: 1.5px; font-size: 10px; font-weight: 900; }
-  .settings-title { font-size: 19px; font-weight: 900; margin-top: 5px; }
-  .settings-title.small { font-size: 15px; margin: 0 0 14px; }
-  .settings-description { color: var(--muted); font-size: 12px; margin-top: 5px; line-height: 1.9; }
-  .settings-version-row { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 14px; padding: 12px 14px; border: 1px solid var(--line); background: rgba(255,255,255,.025); border-radius: 13px; }
+  .settings-grid { display: grid; grid-template-columns: minmax(0, 780px); justify-content: center; gap: 14px; align-items: start; }
+  .settings-main-card { min-height: 0; padding: 26px; }
+  .settings-title { font-size: 21px; font-weight: 900; margin-top: 0; }
+  .settings-description { color: var(--muted); font-size: 12px; margin-top: 7px; line-height: 1.9; }
+  .settings-version-row { display: flex; align-items: center; justify-content: space-between; margin: 22px 0 15px; padding: 15px 16px; border: 1px solid var(--line); background: rgba(255,255,255,.025); border-radius: 13px; }
   .settings-label { color: var(--muted); font-size: 11px; }
-  .settings-version { color: var(--gold); font-size: 18px; font-weight: 900; margin-top: 2px; direction: ltr; text-align: right; }
-  .version-chip { background: var(--gold-soft); border: 1px solid rgba(250,204,21,.25); color: var(--gold); border-radius: 999px; padding: 4px 10px; font-size: 10px; font-weight: 900; }
-  .update-card { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; background: linear-gradient(110deg, rgba(250,204,21,.09), rgba(19,23,33,.94)); border: 1px solid rgba(250,204,21,.22); border-radius: 14px; padding: 15px; }
-  .update-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; background: var(--gold-soft); color: var(--gold); font-size: 24px; font-weight: 900; }
+  .settings-version { color: var(--gold); font-size: 19px; font-weight: 900; margin-top: 3px; direction: ltr; text-align: right; }
+  .update-card { display: grid; grid-template-columns: auto 1fr; gap: 13px; align-items: center; background: linear-gradient(110deg, rgba(250,204,21,.09), rgba(19,23,33,.94)); border: 1px solid rgba(250,204,21,.22); border-radius: 15px; padding: 18px; }
+  .update-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 13px; background: var(--gold-soft); color: var(--gold); font-size: 25px; font-weight: 900; }
   .update-copy { display: grid; gap: 5px; min-width: 0; }
-  .update-title { color: var(--gold); font-weight: 900; font-size: 13px; }
-  .update-status { color: var(--muted); font-size: 11px; line-height: 1.8; }
-  .update-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
-  .settings-footnote { color: var(--muted); font-size: 10px; line-height: 1.9; margin-top: 12px; }
-  .settings-info-row { display: grid; gap: 5px; padding: 12px 0; border-bottom: 1px solid var(--line); }
-  .settings-info-row strong { font-size: 11px; line-height: 1.8; overflow-wrap: anywhere; }
-  .settings-link { display: inline-block; color: var(--gold); font-size: 11px; margin-top: 16px; text-decoration: none; }
-  .settings-link:hover { text-decoration: underline; }
+  .update-title { color: var(--gold); font-weight: 900; font-size: 14px; }
+  .update-status { color: var(--muted); font-size: 12px; line-height: 1.8; }
+  .update-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 9px; }
   @media (max-width: 900px) {
     .sidebar { width: 184px; }
     .body { padding: 12px; }
@@ -727,85 +821,79 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
 
       <div id="tab-vip" class="page">
-        <div id="vipGate" class="vip-gate-grid">
-          <div class="card card-pad">
-            <div style="font-weight:900;font-size:17px;margin-bottom:14px;color:var(--gold);">فعال‌سازی لایسنس VIP</div>
-            <input id="vipKey" placeholder="کلید لایسنس VIP">
-            <button class="btn btn-gold" style="width:100%;" onclick="unlockVip()">فعال‌سازی لایسنس</button>
-          </div>
-          <div class="card card-pad" style="display:grid;gap:10px;align-content:center;">
-            <div class="stat-tile"><div style="font-size:11px;color:var(--muted);">تعداد نودهای اختصاصی</div><div style="font-size:18px;font-weight:900;color:var(--gold);">6 Server</div></div>
-            <div class="stat-tile"><div style="font-size:11px;color:var(--muted);">حالت بررسی</div><div style="font-size:18px;font-weight:900;color:var(--ok);">5x Probe</div></div>
+        <div id="vipGate" class="vip-shell">
+          <div class="card vip-gate-card">
+            <div class="vip-emblem" aria-hidden="true">VIP</div>
+            <div class="vip-copy">
+              <div class="vip-kicker">NEXORA · MEMBERSHIP</div>
+              <h2 class="vip-title">تجربهٔ پیشرفتهٔ Nexora</h2>
+              <p class="vip-description">با اشتراک VIP به ابزارهای تکمیلی سنجش DNS و بررسی دقیق‌تر کیفیت پاسخ دسترسی پیدا می‌کنید. برای فعال‌سازی، ابتدا با حساب تأییدشده وارد شوید.</p>
+              <div class="vip-feature-grid">
+                <div class="vip-feature"><strong>۶ پروفایل</strong><span>ارائه‌دهندگان شناخته‌شدهٔ DNS</span></div>
+                <div class="vip-feature"><strong>۵ درخواست</strong><span>سنجش ICMP برای هر آدرس</span></div>
+                <div class="vip-feature"><strong>۳ شاخص</strong><span>پینگ، جیتر و از دست‌رفتن بسته</span></div>
+              </div>
+              <div class="vip-activation">
+                <input id="vipKey" placeholder="کد اشتراک VIP" autocomplete="off">
+                <button class="btn btn-gold" onclick="unlockVip()">فعال‌سازی اشتراک</button>
+              </div>
+            </div>
           </div>
         </div>
-
-        <div id="vipPanel" class="card" style="display:none;">
-          <div style="padding:14px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-weight:800;color:var(--gold);">سرورهای اختصاصی VIP</span>
-            <button id="scanVipBtn" class="btn btn-gold" onclick="scanVip()">اسکن سرورها</button>
+        <div id="vipPanel" class="card vip-panel" style="display:none;">
+          <div class="vip-panel-head">
+            <div>
+              <div class="vip-kicker">NEXORA · VIP</div>
+              <div class="vip-panel-title">پروفایل‌های تکمیلی DNS</div>
+              <div class="vip-panel-subtitle">اندازه‌گیری پاسخ ICMP ارائه‌دهندگان DNS</div>
+            </div>
+            <span class="vip-active-pill">اشتراک فعال</span>
+            <button id="scanVipBtn" class="btn btn-gold" onclick="scanVip()">بررسی پروفایل‌ها</button>
           </div>
-          <div id="vipScanBar" class="scan-bar" style="margin:12px 16px;">
+          <div class="vip-summary">
+            <div class="stat-tile"><div class="settings-label">پروفایل‌ها</div><div style="font-size:18px;font-weight:900;color:var(--gold);margin-top:4px;">۶</div></div>
+            <div class="stat-tile"><div class="settings-label">تعداد درخواست هر بررسی</div><div style="font-size:18px;font-weight:900;color:var(--gold);margin-top:4px;">۵</div></div>
+            <div class="stat-tile"><div class="settings-label">نوع سنجش</div><div style="font-size:18px;font-weight:900;color:var(--ok);margin-top:4px;">ICMP</div></div>
+          </div>
+          <div id="vipScanBar" class="scan-bar">
             <div style="display:flex;align-items:center;gap:12px;">
               <span class="radar"></span>
-              <span>در حال بررسی نودهای اختصاصی VIP</span>
+              <span>در حال سنجش پاسخ آدرس‌های DNS</span>
             </div>
-            <span style="font-size:11px;color:var(--text);opacity:.85;">VIP RADAR</span>
+            <span style="font-size:11px;color:var(--text);opacity:.85;">LIVE CHECK</span>
           </div>
+          <div class="vip-note">نتایج، پاسخ ICMP به آدرس DNS را نشان می‌دهند و تضمینی برای کاهش پینگ سرور بازی نیستند.</div>
           <table>
-            <thead><tr><th>سرور</th><th>پینگ</th><th>جیتر</th><th>پکت‌لاس</th><th>اتصال</th></tr></thead>
-            <tbody id="vipRows"><tr><td colspan="5" style="text-align:center;color:var(--muted);">آماده برای اسکن</td></tr></tbody>
+            <thead><tr><th>پروفایل DNS</th><th>میانگین پینگ</th><th>جیتر</th><th>از دست‌رفتن بسته</th><th>اعمال</th></tr></thead>
+            <tbody id="vipRows"><tr><td colspan="5" style="text-align:center;color:var(--muted);">برای شروع، بررسی پروفایل‌ها را انتخاب کنید</td></tr></tbody>
           </table>
         </div>
       </div>
-
       <div id="tab-settings" class="page">
         <div class="settings-grid">
           <div class="card card-pad settings-main-card">
-            <div class="settings-eyebrow">NEXORA PRO CONTROL CENTER</div>
             <div class="settings-title">تنظیمات برنامه</div>
-            <div class="settings-description">مدیریت نسخه برنامه و دریافت به‌روزرسانی‌های رسمی از سرور GitHub.</div>
-
+            <div class="settings-description">نسخهٔ فعلی را بررسی کنید و به‌روزرسانی‌های جدید را مستقیماً از داخل برنامه دریافت کنید.</div>
             <div class="settings-version-row">
               <div>
-                <div class="settings-label">نسخه نصب‌شده</div>
-                <div class="settings-version" id="currentVersion">1.0.0</div>
+                <div class="settings-label">نسخهٔ نصب‌شده</div>
+                <div class="settings-version" id="currentVersion">1.0.1</div>
               </div>
-              <span class="version-chip">STABLE</span>
             </div>
-
             <div class="update-card">
               <div class="update-icon">↻</div>
               <div class="update-copy">
                 <div class="update-title">بررسی نسخه جدید</div>
-                <div class="update-status" id="updateStatus">برای بررسی آخرین نسخه منتشرشده، دکمه زیر را انتخاب کنید.</div>
+                <div class="update-status" id="updateStatus">برای بررسی به‌روزرسانی، دکمه را انتخاب کنید.</div>
               </div>
               <div class="update-actions">
                 <button id="checkUpdateBtn" class="btn btn-gold" onclick="checkForUpdates(false)">بررسی نسخه جدید</button>
                 <button id="downloadUpdateBtn" class="btn" style="display:none;" onclick="downloadUpdate()">دانلود به‌روزرسانی</button>
               </div>
             </div>
-            <div class="settings-footnote">فایل دریافت‌شده پیش از ذخیره با SHA-256 بررسی می‌شود. برای تکمیل به‌روزرسانی، برنامه را ببندید و نصاب دانلودشده را اجرا کنید.</div>
-          </div>
-
-          <div class="card card-pad settings-side-card">
-            <div class="settings-title small">اطلاعات و راهنما</div>
-            <div class="settings-info-row">
-              <span class="settings-label">کانال انتشار</span>
-              <strong>Stable · GitHub</strong>
-            </div>
-            <div class="settings-info-row">
-              <span class="settings-label">محل ذخیره حساب‌ها</span>
-              <strong>%LOCALAPPDATA%\\NexoraPro</strong>
-            </div>
-            <div class="settings-info-row">
-              <span class="settings-label">تنظیمات شبکه</span>
-              <strong>برای تغییر DNS اجرای مدیر لازم است</strong>
-            </div>
-            <a class="settings-link" href="https://github.com/Abol-1213/Nexora-Pro" target="_blank" rel="noreferrer">مشاهده مخزن Nexora Pro در GitHub ↗</a>
           </div>
         </div>
       </div>
-
       <div id="tab-account" class="page">
         <div class="full-grid">
           <div class="card card-pad">
@@ -917,8 +1005,9 @@ HTML_UI = r"""<!DOCTYPE html>
     rows.forEach((r, idx) => {
       const tr = document.createElement("tr");
       if (idx === 0) tr.className = "top-row";
+      const tierBadge = vip ? "" : `<span class="tier-badge">${r.tier || "PRO"}</span>`;
       tr.innerHTML = `
-        <td><b>${r.name}</b><span class="tier-badge">${r.tier || "PRO"}</span><br><small style="color:var(--muted)">${r.primary}</small></td>
+        <td><b>${r.name}</b>${tierBadge}<br><small style="color:var(--muted)">${r.primary}</small></td>
         <td>${r.avg} ms</td><td>${r.jitter} ms</td><td>${r.loss}%</td>
         <td><button class="btn ${vip ? "btn-gold" : ""}" onclick="connectDns('${r.name}','${r.primary}','${r.secondary}')">اتصال</button></td>`;
       tb.appendChild(tr);
@@ -969,9 +1058,9 @@ HTML_UI = r"""<!DOCTYPE html>
     try {
       const rows = await window.pywebview.api.scan_vip();
       renderTable("vipRows", rows, true);
-      notify("اسکن VIP با موفقیت انجام شد");
+      notify("بررسی پروفایل‌های DNS انجام شد");
     } catch (e) {
-      notify("خطا در اسکن VIP", true);
+      notify("بررسی پروفایل‌های DNS انجام نشد", true);
     } finally {
       showScanBar("vipScanBar", false);
       btn.disabled = false;
@@ -1046,7 +1135,7 @@ HTML_UI = r"""<!DOCTYPE html>
     const status = document.getElementById("updateStatus");
     const downloadBtn = document.getElementById("downloadUpdateBtn");
     btn.disabled = true;
-    status.textContent = "در حال بررسی نسخه منتشرشده در GitHub…";
+    status.textContent = "در حال بررسی نسخه جدید…";
     downloadBtn.style.display = "none";
     try {
       const result = await window.pywebview.api.check_for_updates();
@@ -1056,7 +1145,7 @@ HTML_UI = r"""<!DOCTYPE html>
         return;
       }
       if (result.is_update) {
-        status.textContent = "نسخه جدید " + result.latest_version + " منتشر شده است (نسخه فعلی " + result.current_version + ").";
+        status.textContent = "نسخه جدید " + result.latest_version + " در دسترس است.";
         downloadBtn.style.display = result.download_available ? "inline-block" : "none";
         if (!silent) notify("نسخه جدید Nexora Pro پیدا شد");
       } else {
@@ -1174,11 +1263,11 @@ class Api:
             if installer_mode:
                 app_asset = assets["NexoraPro-Setup.exe"]
                 sha_asset = assets["NexoraPro-Setup.exe.sha256"]
-                output_name = f"NexoraPro-Setup-v{version}.exe"
+                output_name = "NexoraPro-Setup.exe"
             else:
                 app_asset = assets.get("NexoraPro.exe")
                 sha_asset = assets.get("NexoraPro.exe.sha256")
-                output_name = f"NexoraPro-v{version}.exe"
+                output_name = "NexoraPro.exe"
 
             if not app_asset or not sha_asset:
                 return {"ok": False, "msg": "فایل نصب و امضای SHA-256 در نسخه منتشرشده وجود ندارد"}
@@ -1373,7 +1462,7 @@ class Api:
         # Never ship a universal VIP key inside a public client application.
         expected = os.environ.get("NEXORA_VIP_LICENSE_KEY", "").strip()
         if not expected:
-            return {"ok": False, "msg": "سرویس اعتبارسنجی لایسنس روی این نسخه پیکربندی نشده است"}
+            return {"ok": False, "msg": "فعال‌سازی اشتراک در حال حاضر در دسترس نیست؛ لطفاً بعداً دوباره تلاش کنید"}
         if not secrets.compare_digest(str(key or ""), expected):
             return {"ok": False, "msg": "کلید لایسنس معتبر نیست"}
         conn = sqlite3.connect(DB_PATH)
