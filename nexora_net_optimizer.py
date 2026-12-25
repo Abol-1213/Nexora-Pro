@@ -852,11 +852,8 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
     </div>
     <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)"><span class="nav-icon">⌘</span> DNS بازی‌ها</button>
-    <button class="nav" data-title="VIP" onclick="openTab('vip', this)"><span class="nav-icon">♛</span> VIP</button>
     <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)"><span class="nav-icon">⚙</span> تنظیمات</button>
-    <button class="nav" data-title="حساب کاربری" onclick="openTab('account', this)"><span class="nav-icon">♙</span> حساب کاربری</button>
     <button class="nav" data-title="درباره برنامه" onclick="openTab('about', this)"><span class="nav-icon">ⓘ</span> درباره برنامه</button>
-    <div class="account-pill" id="accPill">وضعیت: مهمان</div>
   </aside>
 
   <section class="main">
@@ -922,55 +919,6 @@ HTML_UI = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <div id="tab-vip" class="page">
-        <div id="vipGate" class="vip-shell">
-          <div class="card vip-gate-card">
-            <div class="vip-emblem" aria-hidden="true">VIP</div>
-            <div class="vip-copy">
-              <div class="vip-kicker">NEXORA · MEMBERSHIP</div>
-              <h2 class="vip-title">تجربهٔ پیشرفتهٔ Nexora</h2>
-              <p class="vip-description">با اشتراک VIP به ابزارهای تکمیلی سنجش DNS و بررسی دقیق‌تر کیفیت پاسخ دسترسی پیدا می‌کنید. برای فعال‌سازی، ابتدا با حساب تأییدشده وارد شوید.</p>
-              <div class="vip-feature-grid">
-                <div class="vip-feature"><strong>۶ پروفایل</strong><span>ارائه‌دهندگان شناخته‌شدهٔ DNS</span></div>
-                <div class="vip-feature"><strong>۵ درخواست</strong><span>سنجش ICMP برای هر آدرس</span></div>
-                <div class="vip-feature"><strong>۳ شاخص</strong><span>پینگ، جیتر و از دست‌رفتن بسته</span></div>
-              </div>
-              <div class="vip-activation">
-                <input id="vipKey" placeholder="کد اشتراک VIP" autocomplete="off">
-                <button class="btn btn-gold" onclick="unlockVip()">فعال‌سازی اشتراک</button>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div id="vipPanel" class="card vip-panel" style="display:none;">
-          <div class="vip-panel-head">
-            <div>
-              <div class="vip-kicker">NEXORA · VIP</div>
-              <div class="vip-panel-title">پروفایل‌های تکمیلی DNS</div>
-              <div class="vip-panel-subtitle">اندازه‌گیری پاسخ ICMP ارائه‌دهندگان DNS</div>
-            </div>
-            <span class="vip-active-pill">اشتراک فعال</span>
-            <button id="scanVipBtn" class="btn btn-gold" onclick="scanVip()">بررسی پروفایل‌ها</button>
-          </div>
-          <div class="vip-summary">
-            <div class="stat-tile"><div class="settings-label">پروفایل‌ها</div><div style="font-size:18px;font-weight:900;color:var(--gold);margin-top:4px;">۶</div></div>
-            <div class="stat-tile"><div class="settings-label">تعداد درخواست هر بررسی</div><div style="font-size:18px;font-weight:900;color:var(--gold);margin-top:4px;">۵</div></div>
-            <div class="stat-tile"><div class="settings-label">نوع سنجش</div><div style="font-size:18px;font-weight:900;color:var(--ok);margin-top:4px;">ICMP</div></div>
-          </div>
-          <div id="vipScanBar" class="scan-bar">
-            <div style="display:flex;align-items:center;gap:12px;">
-              <span class="radar"></span>
-              <span>در حال سنجش پاسخ آدرس‌های DNS</span>
-            </div>
-            <span style="font-size:11px;color:var(--text);opacity:.85;">LIVE CHECK</span>
-          </div>
-          <div class="vip-note">نتایج، پاسخ ICMP به آدرس DNS را نشان می‌دهند و تضمینی برای کاهش پینگ سرور بازی نیستند.</div>
-          <table>
-            <thead><tr><th>پروفایل DNS</th><th>میانگین پینگ</th><th>جیتر</th><th>از دست‌رفتن بسته</th><th>اعمال</th></tr></thead>
-            <tbody id="vipRows"><tr><td colspan="5" style="text-align:center;color:var(--muted);">برای شروع، بررسی پروفایل‌ها را انتخاب کنید</td></tr></tbody>
-          </table>
-        </div>
-      </div>
       <div id="tab-settings" class="page">
         <div class="settings-grid">
           <div class="card card-pad settings-main-card">
@@ -1001,39 +949,15 @@ HTML_UI = r"""<!DOCTYPE html>
           </div>
         </div>
       </div>
-      <div id="tab-account" class="page">
-        <div class="full-grid">
-          <div class="card card-pad">
-            <div style="font-weight:900;font-size:16px;margin-bottom:14px;">حساب کاربری Nexora</div>
-            <input id="accEmail" placeholder="ایمیل">
-            <input id="accPass" type="password" placeholder="رمز عبور">
-            <div style="display:flex;gap:10px;margin-bottom:10px;">
-              <button class="btn btn-gold" style="flex:1;" onclick="loginAcc()">ورود</button>
-              <button class="btn" style="flex:1;" onclick="signupAcc()">ثبت‌نام و ارسال کد</button>
-            </div>
-            <div style="display:flex;gap:10px;margin-bottom:8px;">
-              <input id="accOtp" placeholder="کد تایید ۶ رقمی" style="margin-bottom:0;">
-              <button class="btn" onclick="verifyAcc()">تایید حساب</button>
-            </div>
-            <button class="btn" style="width:100%;font-size:12px;" onclick="resendOtp()">ارسال مجدد کد تایید</button>
-          </div>
-
-          <div class="card card-pad" style="display:grid;gap:10px;">
-            <div class="stat-tile"><div style="font-size:11px;color:var(--muted);">حساب فعال</div><div id="infoEmail" style="font-size:14px;font-weight:800;margin-top:2px;">مهمان</div></div>
-            <div class="stat-tile"><div style="font-size:11px;color:var(--muted);">وضعیت تایید</div><div id="infoVerified" style="font-size:14px;font-weight:800;color:var(--gold);margin-top:2px;">تایید نشده</div></div>
-            <div class="stat-tile"><div style="font-size:11px;color:var(--muted);">اشتراک VIP</div><div id="infoVip" style="font-size:14px;font-weight:800;color:var(--ok);margin-top:2px;">غیرفعال</div></div>
-          </div>
-        </div>
-      </div>
       <div id="tab-about" class="page">
         <div class="card card-pad about-card">
           <div class="about-brand"><img id="aboutLogo" alt="Nexora Pro"><div><div class="about-title">NEXORA PRO</div><div class="about-subtitle">GAME NETWORK COMPANION</div></div></div>
-          <div class="about-version">نسخه <strong id="aboutVersion">1.0.5</strong></div>
+          <div class="about-version">نسخه <strong id="aboutVersion">1.0.6</strong></div>
           <p>نکسورا پرو ابزاری برای مدیریت تنظیمات DNS و سنجش پاسخ شبکه است.</p>
           <div class="about-grid">
             <div class="stat-tile"><strong>مدیریت DNS</strong><span>تنظیم و بازنشانی DNS کارت شبکه</span></div>
             <div class="stat-tile"><strong>سنجش شبکه</strong><span>اندازه‌گیری پینگ، جیتر و packet loss</span></div>
-            <div class="stat-tile"><strong>حساب کاربری</strong><span>ورود و تأیید ایمیل</span></div>
+            <div class="stat-tile"><strong>پشتیبانی بازی‌ها</strong><span>مدیریت پروفایل‌های شبکه برای بازی‌های منتخب</span></div>
           </div>
           <div class="about-note">نتایج سنجش ICMP لزوماً معادل مسیر واقعی ترافیک بازی نیستند.</div>
         </div>
@@ -1044,7 +968,6 @@ HTML_UI = r"""<!DOCTYPE html>
 <script>
   let gameKey = "cs2";
   let gamesMeta = {};
-  let user = null;
   let toastTimer = null;
   let updateChecked = false;
 
@@ -1203,57 +1126,6 @@ HTML_UI = r"""<!DOCTYPE html>
     notify(r.msg, !r.ok);
   }
 
-  function syncAccount() {
-    const pill = document.getElementById("accPill");
-    const gate = document.getElementById("vipGate");
-    const panel = document.getElementById("vipPanel");
-    if (!user) {
-      pill.textContent = "وضعیت: مهمان";
-      document.getElementById("infoEmail").textContent = "مهمان";
-      document.getElementById("infoVerified").textContent = "تایید نشده";
-      document.getElementById("infoVip").textContent = "غیرفعال";
-      gate.style.display = "grid";
-      panel.style.display = "none";
-      return;
-    }
-    pill.textContent = `${user.email} | ${user.verified ? "تاییدشده" : "در انتظار تایید"}${user.vip ? " · VIP" : ""}`;
-    document.getElementById("infoEmail").textContent = user.email;
-    document.getElementById("infoVerified").textContent = user.verified ? "تایید شده" : "در انتظار تایید";
-    document.getElementById("infoVip").textContent = user.vip ? "فعال" : "غیرفعال";
-    const canVip = user.verified && user.vip;
-    gate.style.display = canVip ? "none" : "grid";
-    panel.style.display = canVip ? "block" : "none";
-  }
-
-  async function signupAcc() {
-    const r = await window.pywebview.api.signup(document.getElementById("accEmail").value.trim(), document.getElementById("accPass").value);
-    notify(r.msg, !r.ok);
-  }
-
-  async function resendOtp() {
-    const r = await window.pywebview.api.resend_otp(document.getElementById("accEmail").value.trim());
-    notify(r.msg, !r.ok);
-  }
-
-  async function verifyAcc() {
-    const r = await window.pywebview.api.verify_otp(document.getElementById("accEmail").value.trim(), document.getElementById("accOtp").value.trim());
-    notify(r.msg, !r.ok);
-    if (r.ok) { user = r.user; syncAccount(); }
-  }
-
-  async function loginAcc() {
-    const r = await window.pywebview.api.login(document.getElementById("accEmail").value.trim(), document.getElementById("accPass").value);
-    notify(r.msg, !r.ok);
-    if (r.ok) { user = r.user; syncAccount(); }
-  }
-
-  async function unlockVip() {
-    if (!user || !user.verified) { notify("ابتدا حساب تاییدشده وارد کنید", true); return; }
-    const r = await window.pywebview.api.activate_vip(user.email, document.getElementById("vipKey").value.trim());
-    notify(r.msg, !r.ok);
-    if (r.ok) { user.vip = true; syncAccount(); }
-  }
-
   async function checkForUpdates(silent = false) {
     const btn = document.getElementById("checkUpdateBtn");
     const status = document.getElementById("updateStatus");
@@ -1329,7 +1201,6 @@ HTML_UI = r"""<!DOCTYPE html>
 
   window.addEventListener("pywebviewready", () => {
     initUI();
-    syncAccount();
   });
 </script>
 </body>
