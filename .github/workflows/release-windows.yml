@@ -57,8 +57,12 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          $compiler = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found at $compiler" }
+          $programFilesX86 = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
+          $compiler = Join-Path $programFilesX86 "Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            $compiler = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          }
+          if (!$compiler -or !(Test-Path $compiler)) { throw "Inno Setup compiler not found" }
           & $compiler "/DMyAppVersion=$version" installer\NexoraPro.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
           if (!(Test-Path "installer-output\NexoraPro-Setup.exe")) { throw "Setup.exe was not created" }
