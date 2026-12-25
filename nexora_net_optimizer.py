@@ -512,12 +512,14 @@ HTML_UI = r"""<!DOCTYPE html>
   }
   * { box-sizing: border-box; font-family: "Vazirmatn", sans-serif; }
   /* 1.0.5 premium dashboard polish */
-  body { direction: ltr; background-color:#07080c; }
+  body { direction: rtl; background-color:#07080c; }
   .sidebar, .main { direction: rtl; }
   .sidebar { width: 248px; padding: 22px 16px; background:linear-gradient(180deg,#090a0d 0%,#101116 100%); border-left:0; border-right:1px solid rgba(250,204,21,.15); }
-  .brand { min-height:76px; gap:14px; padding:4px 8px 20px; margin-bottom:12px; }
-  .logo-img { width:58px; height:58px; border-radius:15px; object-fit:contain; padding:3px; border:1px solid rgba(250,204,21,.55); box-shadow:0 0 26px rgba(250,204,21,.22); }
+  .brand { min-height:90px; gap:14px; padding:4px 8px 20px; margin-bottom:12px; }
+  .logo-img { width:72px; height:72px; border-radius:15px; object-fit:contain; padding:3px; border:1px solid rgba(250,204,21,.55); box-shadow:0 0 26px rgba(250,204,21,.22); }
   .nav { min-height:54px; padding:13px 16px; font-size:14px; border:1px solid transparent; }
+  .nav { display:flex; align-items:center; gap:12px; }
+  .nav-icon { display:inline-grid; place-items:center; width:27px; height:27px; border-radius:8px; color:var(--gold); background:rgba(250,204,21,.09); font-size:15px; }
   .nav.active { background:linear-gradient(100deg,rgba(250,204,21,.18),rgba(250,204,21,.035)); border-color:rgba(250,204,21,.24); box-shadow:inset -3px 0 0 var(--gold),0 8px 24px rgba(0,0,0,.2); }
   .top { min-height:62px; padding:14px 26px; background:rgba(8,9,13,.92); }
   .body { padding:20px 26px 26px; background:linear-gradient(180deg,rgba(255,255,255,.012),transparent 40%); }
@@ -532,7 +534,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .btn-gold { background:linear-gradient(135deg,#ffe27a,#d99a08 55%,#facc15); }
   #tab-games { grid-template-columns: minmax(245px, 292px) minmax(0,1fr); gap:14px; }
   #tab-games > .hero-banner { grid-column:1 / -1; }
-  #tab-games > :not(.hero-banner):not(.dashboard-vip-card) { grid-column:2; min-width:0; }
+  #tab-games > :not(.hero-banner):not(.dashboard-vip-card) { grid-column:1 / -1; min-width:0; }
   .dashboard-vip-card { grid-column:1; grid-row:2 / span 4; align-self:stretch; min-height:100%; padding:24px 19px; display:flex; flex-direction:column; align-items:center; text-align:center; border-radius:18px; border:1px solid rgba(250,204,21,.58); background:radial-gradient(circle at 50% 0%,rgba(250,204,21,.20),transparent 42%),linear-gradient(155deg,#17140d,#090a0d 68%); box-shadow:0 16px 42px rgba(0,0,0,.4),inset 0 0 26px rgba(250,204,21,.035); }
   .dashboard-vip-crown { font-size:42px; line-height:1; color:#ffdc70; text-shadow:0 0 24px rgba(250,204,21,.5); margin:5px 0 12px; }
   .dashboard-vip-label { font-size:10px; font-weight:900; letter-spacing:2px; color:var(--gold); }
@@ -545,7 +547,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .dashboard-vip-foot { color:#d5a92f; font-size:9px; font-weight:900; letter-spacing:1.4px; margin-top:17px; }
   @media (max-width:1000px) { #tab-games {grid-template-columns:1fr;} #tab-games > .hero-banner,#tab-games > :not(.hero-banner):not(.dashboard-vip-card) {grid-column:1;} .dashboard-vip-card {grid-column:1;grid-row:auto;min-height:0;} }
   .account-pill { background:linear-gradient(145deg,#191a1f,#0e0f13); border-color:rgba(250,204,21,.16); }
-  .game-item img { width:78px; height:48px; }
+  .game-item img { width:78px; height:48px; object-fit:contain; background:#090b10; }
   @media (max-width:900px) { .sidebar { width:205px; } .body { padding:14px; } .hero-banner {height:170px;} }
   @media (max-width:680px) { .sidebar { width:160px; padding:10px 8px; } .nav {font-size:12px;min-height:46px;} .logo-img {width:44px;height:44px;} .top {padding:10px 12px;} }
   body {
@@ -627,7 +629,7 @@ HTML_UI = r"""<!DOCTYPE html>
     background: #0d1017;
   }
   .hero-banner img {
-    width: 100%; height: 100%; object-fit: cover; object-position: center 22%;
+    width: 100%; height: 100%; object-fit: contain; object-position: center center; padding: 8px; background:rgba(5,7,11,.48);
     display: block; transition: transform .45s ease;
   }
   .hero-banner:hover img { transform: scale(1.02); }
@@ -823,10 +825,11 @@ HTML_UI = r"""<!DOCTYPE html>
         <div style="font-size:11px;color:var(--muted);">Game DNS Hub</div>
       </div>
     </div>
-    <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)">DNS بازی‌ها</button>
-    <button class="nav" data-title="VIP" onclick="openTab('vip', this)">VIP</button>
-    <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)">تنظیمات</button>
-    <button class="nav" data-title="حساب کاربری" onclick="openTab('account', this)">حساب کاربری</button>
+    <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)"><span class="nav-icon">⌘</span> DNS بازی‌ها</button>
+    <button class="nav" data-title="VIP" onclick="openTab('vip', this)"><span class="nav-icon">♛</span> VIP</button>
+    <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)"><span class="nav-icon">⚙</span> تنظیمات</button>
+    <button class="nav" data-title="حساب کاربری" onclick="openTab('account', this)"><span class="nav-icon">♙</span> حساب کاربری</button>
+    <button class="nav" data-title="درباره برنامه" onclick="openTab('about', this)"><span class="nav-icon">ⓘ</span> درباره برنامه</button>
     <div class="account-pill" id="accPill">وضعیت: مهمان</div>
   </aside>
 
@@ -855,19 +858,6 @@ HTML_UI = r"""<!DOCTYPE html>
           </div>
         </div>
 
-        <aside class="dashboard-vip-card">
-          <div class="dashboard-vip-crown">♛</div>
-          <div class="dashboard-vip-label">NEXORA PREMIUM</div>
-          <div class="dashboard-vip-title">عضویت ویژه VIP</div>
-          <p>تجربه‌ای کامل‌تر برای مدیریت اتصال و پروفایل‌های شبکه</p>
-          <ul>
-            <li>دسترسی به امکانات VIP</li>
-            <li>پروفایل‌های تکمیلی DNS</li>
-            <li>ابزارهای بیشتر برای اتصال</li>
-          </ul>
-          <button class="btn btn-gold" onclick="openTab('vip', document.querySelector('.nav[data-title=&quot;VIP&quot;]'))">مشاهده امکانات VIP ◈</button>
-          <div class="dashboard-vip-foot">PLAY BETTER · CONNECT FASTER</div>
-        </aside>
 
         <div class="kpi-grid">
           <div class="kpi"><div class="kpi-label">بهترین پینگ</div><div class="kpi-val" id="kpiBest">--</div></div>
@@ -893,7 +883,7 @@ HTML_UI = r"""<!DOCTYPE html>
         <div id="gameScanBar" class="scan-bar">
           <div style="display:flex;align-items:center;gap:12px;">
             <span class="radar"></span>
-            <span>در حال اندازه‌گیری پاسخ ICMP آدرس‌های انتخاب‌شده؛ این تست مسیر واقعی بازی را اندازه‌گیری نمی‌کند</span>
+            <span>در حال بررسی کیفیت پاسخ سرورهای منتخب</span>
           </div>
           <span style="font-size:11px;color:var(--text);opacity:.85;">LIVE SCAN</span>
         </div>
@@ -1009,6 +999,19 @@ HTML_UI = r"""<!DOCTYPE html>
           </div>
         </div>
       </div>
+      <div id="tab-about" class="page">
+        <div class="card card-pad about-card">
+          <div class="about-brand"><img id="aboutLogo" alt="Nexora Pro"><div><div class="about-title">NEXORA PRO</div><div class="about-subtitle">GAME NETWORK COMPANION</div></div></div>
+          <div class="about-version">نسخه <strong id="aboutVersion">1.0.5</strong></div>
+          <p>نکسورا پرو ابزاری برای مدیریت تنظیمات DNS و سنجش پاسخ شبکه است.</p>
+          <div class="about-grid">
+            <div class="stat-tile"><strong>مدیریت DNS</strong><span>تنظیم و بازنشانی DNS کارت شبکه</span></div>
+            <div class="stat-tile"><strong>سنجش شبکه</strong><span>اندازه‌گیری پینگ، جیتر و packet loss</span></div>
+            <div class="stat-tile"><strong>حساب کاربری</strong><span>ورود و تأیید ایمیل</span></div>
+          </div>
+          <div class="about-note">نتایج سنجش ICMP لزوماً معادل مسیر واقعی ترافیک بازی نیستند.</div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -1065,7 +1068,8 @@ HTML_UI = r"""<!DOCTYPE html>
   async function initUI() {
     const st = await window.pywebview.api.state();
     document.getElementById("connText").textContent = st.adapter;
-    if (st.logo) document.getElementById("appLogo").src = st.logo;
+    if (st.logo) { document.getElementById("appLogo").src = st.logo; document.getElementById("aboutLogo").src = st.logo; }
+    document.getElementById("aboutVersion").textContent = st.version || "1.0.5";
     if (st.version) {
       document.getElementById("currentVersion").textContent = st.version;
       document.getElementById("updateStatus").textContent = "نسخه فعلی " + st.version + " نصب شده است.";
