@@ -203,33 +203,10 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(row[:3], ("legacy@example.com", 1, 1))
             self.assertEqual(row[3:], (0, 0.0))
 
-    def test_otp_requires_verification_for_login(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            app.DB_PATH = str(Path(temp_dir) / "users.db")
-            app.init_db()
-            api = object.__new__(app.Api)
-            issued = []
-            with patch.object(app, "send_otp_email", side_effect=lambda email, code: (issued.append(code) is None, "sent")):
-                result = api.signup("tester@example.com", "correct-horse")
-            self.assertTrue(result["ok"])
-            self.assertFalse(api.login("tester@example.com", "correct-horse")["ok"])
-            verified = api.verify_otp("tester@example.com", issued[0])
-            self.assertTrue(verified["ok"])
-            self.assertTrue(api.login("tester@example.com", "correct-horse")["ok"])
+    def test_legacy_account_api_endpoints_are_disabled(self):
+        for method in ("signup", "resend_otp", "verify_otp", "login", "activate_vip"):
+            self.assertFalse(hasattr(app.Api, method))
 
-    def test_otp_attempt_limit(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            app.DB_PATH = str(Path(temp_dir) / "users.db")
-            app.init_db()
-            api = object.__new__(app.Api)
-            issued = []
-            with patch.object(app, "send_otp_email", side_effect=lambda email, code: (issued.append(code) is None, "sent")):
-                api.signup("tester2@example.com", "correct-horse")
-            for _ in range(5):
-                self.assertFalse(api.verify_otp("tester2@example.com", "000000")["ok"])
-            limited = api.verify_otp("tester2@example.com", issued[0])
-            self.assertFalse(limited["ok"])
-            self.assertIn("تعداد تلاش", limited["msg"])
 
 
 if __name__ == "__main__":
