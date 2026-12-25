@@ -1,6 +1,30 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
-<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#131a1b"/><stop offset=".54" stop-color="#53503d"/><stop offset="1" stop-color="#0b1010"/></linearGradient><linearGradient id="sand" x2="1" y2="1"><stop stop-color="#d8c59a"/><stop offset="1" stop-color="#7c704c"/></linearGradient><radialGradient id="sun"><stop stop-color="#d8bd82" stop-opacity=".65"/><stop offset="1" stop-color="#d8bd82" stop-opacity="0"/></radialGradient><pattern id="scan" width="54" height="54" patternUnits="userSpaceOnUse"><path d="M0 54L54 0" stroke="#e8e2ce" stroke-opacity=".05" stroke-width="2"/></pattern></defs>
-<rect width="1200" height="675" fill="url(#bg)"/><rect width="1200" height="675" fill="url(#scan)"/><circle cx="850" cy="240" r="330" fill="url(#sun)"/><path d="M500 390L710 150 850 330 980 205 1200 410V560H480Z" fill="#232c25" opacity=".95"/><path d="M630 400L830 220 1000 390 1120 280 1200 375V510H590Z" fill="url(#sand)" opacity=".42"/><path d="M0 500L190 445 330 500 480 440 630 520V675H0Z" fill="#080d0d" opacity=".8"/><path d="M760 120L760 420M710 270H810" stroke="#e2c99a" stroke-width="5" opacity=".65"/><circle cx="760" cy="270" r="80" fill="none" stroke="#e2c99a" stroke-width="4" opacity=".45"/><g fill="#111919" opacity=".9"><path d="M835 445l20-90 45-34 40 18 24 95-28 15-3 66h-44l-9-67-18 67h-43l14-70z"/><path d="M900 360l90-30 20 18-96 47z"/></g>
-<text x="72" y="115" fill="#d8c59a" font-size="24" font-family="Arial,sans-serif" letter-spacing="9">NEXORA · COMBAT ZONE</text><text x="70" y="590" fill="#fff" font-size="70" font-weight="900" font-family="Arial,sans-serif">CALL OF DUTY</text><text x="74" y="632" fill="#d8c59a" font-size="22" font-family="Arial,sans-serif" letter-spacing="5">WARZONE · MULTIPLAYER · OPERATIONS</text>
+<defs>
+ <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#090e0d"/><stop offset=".55" stop-color="#30382f"/><stop offset="1" stop-color="#080d0e"/></linearGradient>
+ <linearGradient id="gear" x2="1" y2="1"><stop stop-color="#8d967f"/><stop offset=".5" stop-color="#394337"/><stop offset="1" stop-color="#131a19"/></linearGradient>
+ <radialGradient id="dust"><stop stop-color="#c5ad7a" stop-opacity=".5"/><stop offset="1" stop-color="#8b805f" stop-opacity="0"/></radialGradient>
+ <filter id="fog"><feGaussianBlur stdDeviation="35"/></filter>
+</defs>
+<rect width="1200" height="675" fill="url(#bg)"/>
+<ellipse cx="810" cy="265" rx="520" ry="260" fill="url(#dust)" filter="url(#fog)"/>
+<g opacity=".5" fill="#101716"><path d="M0 355 80 275 142 349 216 242 288 345 370 280 450 370V675H0Z"/><path d="M765 375 840 285 914 367 980 245 1050 352 1120 290 1200 366V675H765Z"/></g>
+<g transform="translate(520 32)">
+ <ellipse cx="290" cy="525" rx="270" ry="43" fill="#030706" opacity=".55"/>
+ <path d="M159 553 190 365Q205 292 289 250L399 275Q473 324 491 407L550 570Z" fill="url(#gear)" stroke="#9ba58f" stroke-opacity=".28" stroke-width="5"/>
+ <path d="M219 321 278 278 411 294 457 354 422 423 244 420Z" fill="#3b493d"/>
+ <path d="M266 279Q244 216 276 155Q312 96 381 117Q440 138 429 228L405 295 296 306Z" fill="#1b2622" stroke="#a2ad9b" stroke-opacity=".55" stroke-width="6"/>
+ <path d="M260 184Q280 92 376 91Q448 98 458 185L410 167 390 139 306 153Z" fill="#3d4b3e" stroke="#a4b09d" stroke-width="5"/>
+ <path d="M273 210 416 203 403 251 359 270 292 260Z" fill="#090f0e"/>
+ <path d="M294 220 395 214" stroke="#c3b48e" stroke-width="8" opacity=".65"/>
+ <path d="M197 362 106 426 68 547 139 567 245 425Z" fill="#28362f"/>
+ <path d="M450 360 526 406 610 522 548 568 431 430Z" fill="#29372f"/>
+ <path d="M94 515 600 515" stroke="#7c8d79" stroke-width="8" opacity=".3"/>
+</g>
+<g transform="translate(160 135)" fill="#111a17" opacity=".72">
+ <path d="M0 42 110 0 226 42 198 61 85 26Z"/><path d="M107 0 133 -56 161 -56 184 0Z"/>
+ <path d="M77 36 58 86 76 90 104 52Z"/><path d="M182 38 204 81 221 74 203 31Z"/>
+</g>
+<path d="M70 558H1120" stroke="#c9b88c" stroke-width="2" opacity=".55"/>
+<text x="67" y="590" fill="#f3f0e5" font-family="Arial,sans-serif" font-size="61" font-weight="900" letter-spacing="3">CALL OF DUTY</text>
+<text x="72" y="630" fill="#c4cbbd" font-family="Arial,sans-serif" font-size="17" letter-spacing="7">MODERN COMBAT · NEXORA</text>
 </svg>

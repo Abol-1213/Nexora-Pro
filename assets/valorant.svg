@@ -1,6 +1,30 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
-<defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#090d18"/><stop offset=".55" stop-color="#351222"/><stop offset="1" stop-color="#961e38"/></linearGradient><linearGradient id="red" x2="1" y2="1"><stop stop-color="#ff8b9b"/><stop offset="1" stop-color="#e11d48"/></linearGradient><radialGradient id="halo"><stop stop-color="#fb456b" stop-opacity=".7"/><stop offset="1" stop-color="#fb456b" stop-opacity="0"/></radialGradient></defs>
-<rect width="1200" height="675" fill="url(#bg)"/><circle cx="850" cy="280" r="340" fill="url(#halo)"/><path d="M655 40L900 40 1120 420 955 420 790 185 625 500 445 500Z" fill="url(#red)" opacity=".92"/><path d="M830 255L960 480 760 480Z" fill="#fff" opacity=".18"/><path d="M650 0L780 0 520 520 410 520Z" fill="#ffb5c0" opacity=".35"/><path d="M0 0H310L0 310ZM1200 0H920L1200 280ZM0 675H380L0 410Z" fill="#e11d48" opacity=".16"/><g stroke="#fff" stroke-opacity=".28" fill="none"><path d="M0 500L520 0M120 675L790 5M550 675L1200 120" stroke-width="2"/><path d="M0 560H1200M0 590H1200" stroke-dasharray="10 18"/></g>
-<text x="72" y="115" fill="#ff8b9b" font-size="24" font-family="Arial,sans-serif" letter-spacing="9">NEXORA · TACTICAL ARENA</text><text x="70" y="590" fill="#fff" font-size="82" font-weight="900" font-family="Arial,sans-serif">VALORANT</text><text x="74" y="632" fill="#ffb7c5" font-size="22" font-family="Arial,sans-serif" letter-spacing="5">AGENTS · ABILITIES · PRECISION</text>
+<defs>
+ <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#0b101c"/><stop offset=".52" stop-color="#242334"/><stop offset="1" stop-color="#090b13"/></linearGradient>
+ <linearGradient id="red" x2="1" y2="1"><stop stop-color="#ff756c"/><stop offset=".55" stop-color="#e43f48"/><stop offset="1" stop-color="#77243b"/></linearGradient>
+ <linearGradient id="coat" x2="1" y2="1"><stop stop-color="#d9e3eb"/><stop offset=".45" stop-color="#6e849a"/><stop offset="1" stop-color="#1b2635"/></linearGradient>
+ <radialGradient id="flare"><stop stop-color="#ff8375" stop-opacity=".9"/><stop offset="1" stop-color="#ff4d61" stop-opacity="0"/></radialGradient>
+ <filter id="blur"><feGaussianBlur stdDeviation="34"/></filter>
+</defs>
+<rect width="1200" height="675" fill="url(#bg)"/>
+<ellipse cx="790" cy="250" rx="420" ry="300" fill="url(#flare)" filter="url(#blur)"/>
+<path d="M702 0 1200 0 1200 675 936 675 1090 470 900 390 1046 205Z" fill="#e34a56" opacity=".22"/>
+<path d="M820 60 1020 0 1130 300 980 420Z" fill="#ff655e" opacity=".15"/>
+<g transform="translate(355 35)">
+ <path d="M110 580 150 387Q170 282 257 247L370 264Q446 302 471 410L534 585Z" fill="url(#coat)" stroke="#b7c8d6" stroke-opacity=".3" stroke-width="5"/>
+ <path d="M181 310 235 262 384 276 427 336 390 418 215 410Z" fill="#273447"/>
+ <path d="M230 245Q209 184 249 122Q294 69 356 103Q416 139 391 220L367 290 261 291Z" fill="#111a28" stroke="#d6e0e8" stroke-opacity=".5" stroke-width="6"/>
+ <path d="M221 171Q236 92 324 80Q393 83 417 153L371 140 350 120 275 134 247 181Z" fill="#c5d3dc"/>
+ <path d="M248 188 375 171 378 223 335 248 262 233Z" fill="#172333"/>
+ <path d="M269 199 355 189" stroke="#f25b61" stroke-width="9"/>
+ <path d="M160 346 75 412 39 520 108 544 219 421Z" fill="#536b83"/>
+ <path d="M411 347 492 386 575 500 511 544 402 426Z" fill="#536b83"/>
+ <path d="M74 505 603 505" stroke="#e9eef2" stroke-width="5" opacity=".5"/>
+</g>
+<g fill="none" stroke="url(#red)" stroke-width="9" opacity=".85">
+ <path d="M780 62 1110 600"/><path d="M860 20 1180 520"/><path d="M735 150 1040 650"/>
+</g>
+<path d="M64 555H1130" stroke="#eb5a61" stroke-width="2" opacity=".65"/>
+<text x="68" y="583" fill="#fff" font-family="Arial,sans-serif" font-size="67" font-weight="900" letter-spacing="5">VALORANT</text>
+<text x="75" y="625" fill="#d3d9e2" font-family="Arial,sans-serif" font-size="17" letter-spacing="8">TACTICAL 5V5 · NEXORA</text>
 </svg>
