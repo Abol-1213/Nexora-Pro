@@ -31,7 +31,7 @@ Each run performs:
 
 The run automatically applies only the changes supported by the measurements:
 - Sets the active AC wireless-adapter power plan to Maximum Performance when Wi-Fi is in use, without changing battery power settings
-- Disables Windows device power-down for the active adapter only when local-link, Wi-Fi, or adapter-error findings justify it and the driver currently permits Windows to turn it off
+- Disables adapter selective-suspend only when local-link, Wi-Fi, or adapter-error findings justify it and the adapter currently reports that feature as enabled
 - Replaces DNS only when the current resolver is measured as slow/unresponsive and both servers in an alternative DNS pair pass real DNS queries. The previous DNS configuration is saved and can be restored from the result panel. Domain-authenticated network connections are not modified
 - Creates and verifies a persistent Windows QoS policy matching `cs2.exe` so CS2 traffic is marked for higher local network priority
 
