@@ -1,6 +1,6 @@
 import subprocess
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import internet_optimizer as optimizer_module
 from internet_optimizer import InternetOptimizer, parse_ping_result
