@@ -556,8 +556,56 @@ def _handle_dns_worker_payload(payload: bytes, client_pid: int, parent_pid: int)
         return {"ok": False, "msg": "اجرای عملیات DNS با دسترسی مدیر ناموفق بود"}
 
 
+def _current_user_sid_string() -> str:
+    """Get the current token's user SID so only that Windows account can open the pipe."""
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", ctypes.c_ulong)]
+
+    class TokenUser(ctypes.Structure):
+        _fields_ = [("User", SidAndAttributes)]
+
+    kernel32 = ctypes.windll.kernel32
+    advapi32 = ctypes.windll.advapi32
+    token = ctypes.c_void_p()
+    open_token = advapi32.OpenProcessToken
+    open_token.restype = ctypes.c_bool
+    open_token.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)]
+    TOKEN_QUERY = 0x0008
+    if not open_token(kernel32.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
+        raise ctypes.WinError(kernel32.GetLastError())
+
+    try:
+        get_info = advapi32.GetTokenInformation
+        get_info.restype = ctypes.c_bool
+        get_info.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+            ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+        ]
+        required = ctypes.c_ulong()
+        get_info(token, 1, None, 0, ctypes.byref(required))  # TokenUser; size query
+        if not required.value:
+            raise ctypes.WinError(kernel32.GetLastError())
+        storage = ctypes.create_string_buffer(required.value)
+        if not get_info(token, 1, storage, required.value, ctypes.byref(required)):
+            raise ctypes.WinError(kernel32.GetLastError())
+
+        token_user = ctypes.cast(storage, ctypes.POINTER(TokenUser)).contents
+        sid_text = ctypes.c_wchar_p()
+        convert_sid = advapi32.ConvertSidToStringSidW
+        convert_sid.restype = ctypes.c_bool
+        convert_sid.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)]
+        if not convert_sid(token_user.User.Sid, ctypes.byref(sid_text)):
+            raise ctypes.WinError(kernel32.GetLastError())
+        try:
+            return str(sid_text.value)
+        finally:
+            kernel32.LocalFree(ctypes.cast(sid_text, ctypes.c_void_p))
+    finally:
+        kernel32.CloseHandle(token)
+
+
 def _create_dns_named_pipe(parent_pid: int):
-    """Create a message pipe whose DACL permits the owner to connect; authenticate the caller PID."""
+    """Create a message pipe ACL'd to this account and authenticate the caller PID."""
     class SecurityAttributes(ctypes.Structure):
         _fields_ = [
             ("nLength", ctypes.c_ulong),
@@ -574,10 +622,11 @@ def _create_dns_named_pipe(parent_pid: int):
         ctypes.c_wchar_p, ctypes.c_ulong,
         ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_ulong),
     ]
-    # The pipe owner is this elevated worker's user. Owner Rights lets the
-    # matching unelevated UI process connect; GetNamedPipeClientProcessId
-    # below is still the authoritative per-request identity check.
-    if not convert("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)", 1, ctypes.byref(descriptor), None):
+    # Grant access only to SYSTEM, local Administrators, and this account.
+    # GetNamedPipeClientProcessId below is still the authoritative per-request identity check.
+    user_sid = _current_user_sid_string()
+    security_sddl = f"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{user_sid})"
+    if not convert(security_sddl, 1, ctypes.byref(descriptor), None):
         raise ctypes.WinError(ctypes.get_last_error())
 
     attributes = SecurityAttributes(
@@ -595,11 +644,12 @@ def _create_dns_named_pipe(parent_pid: int):
     PIPE_READMODE_MESSAGE = 0x00000002
     PIPE_NOWAIT = 0x00000001
     PIPE_UNLIMITED_INSTANCES = 255
+    PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
     pipe = create_pipe(
         _dns_pipe_name(parent_pid),
         PIPE_ACCESS_DUPLEX,
-        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT,
-        PIPE_UNLIMITED_INSTANCES,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1,
         16384, 16384, 100,
         ctypes.byref(attributes),
     )
@@ -692,7 +742,6 @@ def _serve_dns_named_pipe_once(pipe_handle, parent_pid: int) -> bool:
         return True
     finally:
         try:
-            kernel32.FlushFileBuffers(pipe_handle)
             kernel32.DisconnectNamedPipe(pipe_handle)
             mode = ctypes.c_ulong(0x00000007)  # PIPE_READMODE_MESSAGE | PIPE_NOWAIT
             kernel32.SetNamedPipeHandleState(pipe_handle, ctypes.byref(mode), None, None)
