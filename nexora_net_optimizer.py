@@ -63,6 +63,7 @@ DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
 APP_VERSION = "1.3.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 DNS_REQUEST_DIR = Path(USER_DATA_DIR) / "dns_requests"
+DNS_PIPE_PREFIX = r"\\.\pipe\NexoraProDns"
 _DNS_WORKER_START_ERROR = ""
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -526,8 +527,181 @@ def _parent_process_is_alive(parent_pid: int) -> bool:
         return False
 
 
+def _dns_pipe_name(parent_pid: int) -> str:
+    """Give each app session a distinct local named-pipe endpoint."""
+    return f"{DNS_PIPE_PREFIX}-{int(parent_pid)}"
+
+
+def _handle_dns_worker_payload(payload: bytes, client_pid: int, parent_pid: int) -> dict:
+    """Accept DNS requests only from the exact unelevated UI process that launched this worker."""
+    if int(client_pid) != int(parent_pid):
+        logging.warning(
+            "Rejected DNS IPC request from PID %s; expected UI PID %s",
+            client_pid, parent_pid,
+        )
+        return {"ok": False, "msg": "درخواست مدیریتی از پردازش نامعتبر رد شد"}
+    try:
+        request = json.loads(payload.decode("utf-8"))
+        if not isinstance(request, dict):
+            raise ValueError("DNS request must be a JSON object")
+        action = str(request.get("action", "")).strip().lower()
+        if action not in ("connect", "reset", "flush"):
+            return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
+        return _execute_dns_action(request)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
+        logging.warning("Rejected malformed DNS IPC request from the Nexora UI process")
+        return {"ok": False, "msg": "ساختار درخواست DNS معتبر نیست"}
+    except Exception:
+        logging.exception("DNS IPC request handling failed")
+        return {"ok": False, "msg": "اجرای عملیات DNS با دسترسی مدیر ناموفق بود"}
+
+
+def _create_dns_named_pipe(parent_pid: int):
+    """Create a message pipe whose DACL permits the owner to connect; authenticate the caller PID."""
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [
+            ("nLength", ctypes.c_ulong),
+            ("lpSecurityDescriptor", ctypes.c_void_p),
+            ("bInheritHandle", ctypes.c_int),
+        ]
+
+    advapi32 = ctypes.windll.advapi32
+    kernel32 = ctypes.windll.kernel32
+    descriptor = ctypes.c_void_p()
+    convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.restype = ctypes.c_bool
+    convert.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_ulong),
+    ]
+    # The pipe owner is this elevated worker's user. Owner Rights lets the
+    # matching unelevated UI process connect; GetNamedPipeClientProcessId
+    # below is still the authoritative per-request identity check.
+    if not convert("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)", 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    attributes = SecurityAttributes(
+        ctypes.sizeof(SecurityAttributes), descriptor, False
+    )
+    create_pipe = kernel32.CreateNamedPipeW
+    create_pipe.restype = ctypes.c_void_p
+    create_pipe.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+        ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+        ctypes.POINTER(SecurityAttributes),
+    ]
+    PIPE_ACCESS_DUPLEX = 0x00000003
+    PIPE_TYPE_MESSAGE = 0x00000004
+    PIPE_READMODE_MESSAGE = 0x00000002
+    PIPE_NOWAIT = 0x00000001
+    PIPE_UNLIMITED_INSTANCES = 255
+    pipe = create_pipe(
+        _dns_pipe_name(parent_pid),
+        PIPE_ACCESS_DUPLEX,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT,
+        PIPE_UNLIMITED_INSTANCES,
+        16384, 16384, 100,
+        ctypes.byref(attributes),
+    )
+    if pipe in (None, ctypes.c_void_p(-1).value):
+        local_free = kernel32.LocalFree
+        local_free.argtypes = [ctypes.c_void_p]
+        local_free(descriptor)
+        raise ctypes.WinError(ctypes.get_last_error())
+    return pipe, descriptor
+
+
+def _serve_dns_named_pipe_once(pipe_handle, parent_pid: int) -> bool:
+    """Accept at most one authenticated request without blocking parent-lifetime checks."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.ConnectNamedPipe.restype = ctypes.c_bool
+    kernel32.ConnectNamedPipe.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    connected = bool(kernel32.ConnectNamedPipe(pipe_handle, None))
+    error = 0 if connected else ctypes.get_last_error()
+    ERROR_PIPE_CONNECTED = 535
+    ERROR_PIPE_LISTENING = 536
+    ERROR_NO_DATA = 232
+    if not connected and error not in (ERROR_PIPE_CONNECTED,):
+        if error in (ERROR_PIPE_LISTENING, ERROR_NO_DATA):
+            return False
+        logging.warning("ConnectNamedPipe failed with Windows error %s", error)
+        return False
+
+    try:
+        client_pid = ctypes.c_ulong()
+        get_client_pid = kernel32.GetNamedPipeClientProcessId
+        get_client_pid.restype = ctypes.c_bool
+        get_client_pid.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        if not get_client_pid(pipe_handle, ctypes.byref(client_pid)):
+            logging.warning("Could not identify the client PID of the DNS pipe")
+            return True
+
+        if client_pid.value != int(parent_pid):
+            logging.warning(
+                "Rejected named-pipe client PID %s; expected PID %s",
+                client_pid.value, parent_pid,
+            )
+            return True
+
+        # Switch this instance to blocking, message-oriented I/O only after
+        # verifying the actual client PID. The caller has a bounded timeout.
+        mode = ctypes.c_ulong(0x00000002)  # PIPE_READMODE_MESSAGE | PIPE_WAIT
+        set_mode = kernel32.SetNamedPipeHandleState
+        set_mode.restype = ctypes.c_bool
+        set_mode.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+        ]
+        if not set_mode(pipe_handle, ctypes.byref(mode), None, None):
+            logging.warning("Could not switch DNS pipe to blocking message mode")
+            return True
+
+        incoming = ctypes.create_string_buffer(16384)
+        bytes_read = ctypes.c_ulong()
+        read_file = kernel32.ReadFile
+        read_file.restype = ctypes.c_bool
+        read_file.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p,
+        ]
+        if not read_file(
+            pipe_handle, incoming, len(incoming) - 1,
+            ctypes.byref(bytes_read), None,
+        ):
+            logging.warning("DNS pipe request read failed with Windows error %s", ctypes.get_last_error())
+            response = {"ok": False, "msg": "دریافت درخواست DNS ناموفق بود"}
+        else:
+            response = _handle_dns_worker_payload(
+                incoming.raw[:bytes_read.value], client_pid.value, parent_pid
+            )
+
+        outgoing_bytes = json.dumps(response, ensure_ascii=False).encode("utf-8")
+        outgoing = ctypes.create_string_buffer(outgoing_bytes)
+        bytes_written = ctypes.c_ulong()
+        write_file = kernel32.WriteFile
+        write_file.restype = ctypes.c_bool
+        write_file.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p,
+        ]
+        if not write_file(
+            pipe_handle, outgoing, len(outgoing_bytes),
+            ctypes.byref(bytes_written), None,
+        ):
+            logging.warning("DNS pipe response write failed with Windows error %s", ctypes.get_last_error())
+        return True
+    finally:
+        try:
+            kernel32.FlushFileBuffers(pipe_handle)
+            kernel32.DisconnectNamedPipe(pipe_handle)
+            mode = ctypes.c_ulong(0x00000007)  # PIPE_READMODE_MESSAGE | PIPE_NOWAIT
+            kernel32.SetNamedPipeHandleState(pipe_handle, ctypes.byref(mode), None, None)
+        except Exception:
+            logging.exception("Could not reset the DNS named pipe after a request")
+
+
 def run_privileged_dns_worker(parent_pid: int, request_directory: str) -> int:
-    """Serve validated DNS requests in a separate elevated process; never host WebView2 here."""
+    """Serve DNS actions through a PID-authenticated local pipe; never host WebView2 here."""
     global DNS_REQUEST_DIR
     if sys.platform != "win32" or not is_admin():
         return 2
@@ -547,58 +721,79 @@ def run_privileged_dns_worker(parent_pid: int, request_directory: str) -> int:
     if not ready_path:
         return 2
 
+    pipe_handle = None
+    descriptor = None
     try:
         request_dir.mkdir(parents=True, exist_ok=True)
+        pipe_handle, descriptor = _create_dns_named_pipe(parent_pid)
         ready_path.write_text(json.dumps({
             "pid": os.getpid(),
             "parent_pid": parent_pid,
             "started_at": time.time(),
+            "transport": "named-pipe",
         }), encoding="utf-8")
-        logging.info("Elevated DNS worker started for UI process %s", parent_pid)
+        logging.info("PID-authenticated elevated DNS pipe started for UI process %s", parent_pid)
 
         while _parent_process_is_alive(parent_pid):
-            for request_path in request_dir.glob("*.request.json"):
-                request_id = request_path.name[:-len(".request.json")]
-                paths = _dns_request_files(request_id)
-                if not paths:
-                    continue
-                _, result_path = paths
-                if result_path.exists():
-                    continue
-                try:
-                    request = json.loads(request_path.read_text(encoding="utf-8"))
-                    created_at = float(request.get("created_at", 0))
-                    request_age = time.time() - created_at
-                    request_parent = int(request.get("parent_pid", 0))
-                    if request_parent != parent_pid:
-                        result = {"ok": False, "msg": "درخواست DNS به این نشست برنامه تعلق ندارد"}
-                    elif not created_at or request_age > 120 or request_age < -5:
-                        result = {"ok": False, "msg": "مهلت درخواست عملیات DNS به پایان رسیده است"}
-                    else:
-                        result = _execute_dns_action(request)
-                except (OSError, ValueError, TypeError, json.JSONDecodeError):
-                    logging.exception("Elevated DNS worker could not read request %s", request_id)
-                    result = {"ok": False, "msg": "درخواست DNS معتبر یا قابل خواندن نیست"}
-                except Exception:
-                    logging.exception("Elevated DNS worker failed request %s", request_id)
-                    result = {"ok": False, "msg": "اجرای عملیات DNS با دسترسی مدیر ناموفق بود"}
-                try:
-                    temporary = result_path.with_suffix(".tmp")
-                    temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-                    os.replace(temporary, result_path)
-                except OSError:
-                    logging.exception("Elevated DNS worker could not save result %s", request_id)
-            time.sleep(0.25)
+            if not _serve_dns_named_pipe_once(pipe_handle, parent_pid):
+                time.sleep(0.10)
         logging.info("Elevated DNS worker stopped because UI process %s exited", parent_pid)
         return 0
     except Exception:
-        logging.exception("Elevated DNS worker could not start")
+        logging.exception("Elevated DNS named-pipe worker could not start or continue")
         return 1
     finally:
+        if pipe_handle not in (None, ctypes.c_void_p(-1).value):
+            try:
+                ctypes.windll.kernel32.CloseHandle(pipe_handle)
+            except Exception:
+                logging.exception("Could not close the elevated DNS pipe")
+        if descriptor:
+            try:
+                ctypes.windll.kernel32.LocalFree(descriptor)
+            except Exception:
+                logging.exception("Could not release the DNS pipe security descriptor")
         try:
             ready_path.unlink(missing_ok=True)
         except OSError:
             logging.warning("Could not remove DNS worker readiness marker")
+
+
+def _dns_pipe_exchange(request: dict, timeout_ms: int = 15000) -> dict:
+    """Send one bounded JSON request to the per-session elevated worker and return its reply."""
+    parent_pid = os.getpid()
+    pipe_name = _dns_pipe_name(parent_pid)
+    payload = json.dumps(request, ensure_ascii=False).encode("utf-8")
+    if len(payload) > 16000:
+        return {"ok": False, "msg": "درخواست DNS بیش از اندازه بزرگ است"}
+
+    kernel32 = ctypes.windll.kernel32
+    call_pipe = kernel32.CallNamedPipeW
+    call_pipe.restype = ctypes.c_bool
+    call_pipe.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.c_ulong,
+    ]
+    incoming = ctypes.create_string_buffer(payload)
+    outgoing = ctypes.create_string_buffer(16384)
+    bytes_read = ctypes.c_ulong()
+    if not call_pipe(
+        pipe_name, incoming, len(payload),
+        outgoing, len(outgoing) - 1, ctypes.byref(bytes_read),
+        int(timeout_ms),
+    ):
+        error = ctypes.get_last_error()
+        logging.warning("CallNamedPipeW failed with Windows error %s", error)
+        return {"ok": False, "msg": "ارتباط امن با ابزار مدیریتی DNS برقرار نشد"}
+    try:
+        response = json.loads(outgoing.raw[:bytes_read.value].decode("utf-8"))
+        return response if isinstance(response, dict) else {
+            "ok": False, "msg": "پاسخ ابزار مدیریتی DNS معتبر نیست"
+        }
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        logging.exception("Could not decode the elevated DNS worker response")
+        return {"ok": False, "msg": "پاسخ ابزار مدیریتی DNS قابل خواندن نیست"}
 
 
 def start_privileged_dns_worker() -> bool:
@@ -3331,36 +3526,14 @@ try {{
         return rows
 
     def _launch_privileged_dns_request(self, request: dict):
-        """Queue a DNS operation for the already-authorized startup worker; never prompt again."""
+        """Use the startup-authorized, PID-authenticated worker without prompting again."""
         if sys.platform != "win32":
             return {"ok": False, "msg": "ابزارهای مدیریتی DNS فقط در ویندوز در دسترس هستند"}
         ready_path = _dns_worker_ready_path(os.getpid())
-        if not ready_path:
-            return {"ok": False, "msg": "شناسه پردازش برای ابزار مدیریتی DNS معتبر نیست"}
-        deadline = time.monotonic() + 3.0
-        while not ready_path.is_file() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        if not ready_path.is_file():
+        if not ready_path or not ready_path.is_file():
             message = _DNS_WORKER_START_ERROR or "دسترسی مدیر هنگام شروع برنامه تأیید نشد؛ برنامه را ببندید و دوباره با تأیید پنجره ویندوز اجرا کنید"
             return {"ok": False, "msg": message}
-
-        request_id = secrets.token_hex(16)
-        request_path, _ = _dns_request_files(request_id)
-        if not request_path:
-            return {"ok": False, "msg": "شناسه درخواست DNS معتبر نیست"}
-        payload = dict(request)
-        payload["created_at"] = time.time()
-        payload["parent_pid"] = os.getpid()
-        try:
-            Path(DNS_REQUEST_DIR).mkdir(parents=True, exist_ok=True)
-            request_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        except OSError:
-            logging.exception("Could not queue a privileged DNS request")
-            return {"ok": False, "msg": "ارسال درخواست به ابزار مدیریتی DNS ناموفق بود"}
-        return {
-            "ok": True, "pending": True, "request_id": request_id,
-            "msg": "در حال اجرای عملیات DNS با دسترسی مدیر…",
-        }
+        return _dns_pipe_exchange(request)
 
     def get_privileged_dns_result(self, request_id):
         """Poll the short-lived result written by the elevated DNS helper."""
