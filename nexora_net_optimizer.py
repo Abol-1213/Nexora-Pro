@@ -61,7 +61,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 DNS_REQUEST_DIR = Path(USER_DATA_DIR) / "dns_requests"
 DNS_PIPE_PREFIX = r"\\.\pipe\NexoraProDns"
@@ -539,7 +539,7 @@ def _handle_dns_worker_payload(payload: bytes, client_pid: int, parent_pid: int)
         if not isinstance(request, dict):
             raise ValueError("DNS request must be a JSON object")
         action = str(request.get("action", "")).strip().lower()
-        if action not in ("connect", "reset", "flush"):
+        if action not in ("connect", "reset", "flush", "optimize"):
             return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
         return _execute_dns_action(request)
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
@@ -877,7 +877,7 @@ def _execute_dns_action(request: dict) -> dict:
     try:
         action = str(request.get("action", "")).strip().lower()
         adapter = str(request.get("adapter", "")).strip()
-        if action not in ("connect", "reset", "flush"):
+        if action not in ("connect", "reset", "flush", "optimize"):
             return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
 
         if action == "flush":
@@ -887,6 +887,246 @@ def _execute_dns_action(request: dict) -> dict:
             detail = (flush.stderr or flush.stdout or "").strip()
             logging.warning("DNS cache flush returned %s: %s", flush.returncode, detail)
             return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ سرویس DNS Client ویندوز را بررسی کنید"}
+
+        if action == "optimize":
+            if not adapter or len(adapter) > 128 or any(ord(char) < 32 or ord(char) == 127 for char in adapter):
+                return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
+
+            actions = []
+            profile_id = str(request.get("dns_profile_id") or "").strip().lower()
+            profile = DNS_PROFILES.get(profile_id)
+            if bool(request.get("repair_dns")) and profile:
+                try:
+                    safe_name = adapter.replace("'", "''")
+                    inspect_script = f"""
+$ErrorActionPreference = 'Stop'
+$name = '{safe_name}'
+$iface = Get-NetIPInterface -InterfaceAlias $name -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1
+$dns = Get-DnsClientServerAddress -InterfaceAlias $name -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1
+$category = Get-NetConnectionProfile -InterfaceAlias $name -ErrorAction SilentlyContinue | Select-Object -First 1
+[pscustomobject]@{{
+  dhcp = [string]$iface.Dhcp
+  servers = @($dns.ServerAddresses)
+  network_category = if ($category) {{ [string]$category.NetworkCategory }} else {{ 'Unknown' }}
+}} | ConvertTo-Json -Compress
+"""
+                    inspected = run_hidden(["powershell", "-NoProfile", "-NonInteractive", "-Command", inspect_script], timeout=10)
+                    if inspected.returncode != 0 or not inspected.stdout.strip():
+                        raise RuntimeError("خواندن تنظیمات فعلی DNS ناموفق بود")
+                    dns_state = json.loads(inspected.stdout.strip())
+                    if str(dns_state.get("network_category", "")).lower() == "domainauthenticated":
+                        actions.append({
+                            "id": "dns",
+                            "title": "DNS فعلی شبکه",
+                            "status": "skipped",
+                            "detail": "به دلیل احراز هویت دامنهٔ سازمانی، DNS سفارشی شبکه بدون تغییر باقی ماند",
+                        })
+                    else:
+                        backup_path = Path(USER_DATA_DIR) / "internet_optimizer_dns_backup.json"
+                        backup_path.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            backup = json.loads(backup_path.read_text(encoding="utf-8")) if backup_path.exists() else {"adapters": {}}
+                        except (OSError, ValueError, json.JSONDecodeError):
+                            backup = {"adapters": {}}
+                        adapter_backups = backup.setdefault("adapters", {})
+                        if adapter not in adapter_backups:
+                            adapter_backups[adapter] = {
+                                "dhcp": str(dns_state.get("dhcp") or "Enabled"),
+                                "servers": [str(value) for value in (dns_state.get("servers") or [])],
+                                "saved_at": int(time.time()),
+                            }
+                            temporary_backup = backup_path.with_suffix(".tmp")
+                            temporary_backup.write_text(json.dumps(backup, ensure_ascii=False), encoding="utf-8")
+                            os.replace(temporary_backup, backup_path)
+
+                        first = run_hidden(
+                            ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "static", profile["primary"]],
+                            timeout=12,
+                        )
+                        second = run_hidden(
+                            ["netsh", "interface", "ip", "add", "dns", f"name={adapter}", profile["secondary"], "index=2"],
+                            timeout=12,
+                        ) if first.returncode == 0 else None
+                        if first.returncode == 0 and second and second.returncode == 0:
+                            run_hidden(["ipconfig", "/flushdns"], timeout=5)
+                            actions.append({
+                                "id": "dns",
+                                "title": "اصلاح DNS ویندوز",
+                                "status": "applied",
+                                "detail": f"DNS {profile['name']} پس از تأیید پاسخ هر دو سرور جایگزین شد؛ تنظیم قبلی برای بازگردانی نگه‌داری شد",
+                            })
+                        else:
+                            original = adapter_backups.get(adapter, {})
+                            old_servers = original.get("servers") or []
+                            if str(original.get("dhcp", "")).lower() == "enabled" or not old_servers:
+                                run_hidden(["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "dhcp"], timeout=8)
+                            else:
+                                run_hidden(["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "static", str(old_servers[0])], timeout=8)
+                                for index, address in enumerate(old_servers[1:], start=2):
+                                    run_hidden(["netsh", "interface", "ip", "add", "dns", f"name={adapter}", str(address), f"index={index}"], timeout=8)
+                            actions.append({
+                                "id": "dns",
+                                "title": "اصلاح DNS ویندوز",
+                                "status": "failed",
+                                "detail": "تغییر کامل DNS انجام نشد و تنظیم قبلی بازیابی شد",
+                            })
+                except Exception as exc:
+                    logging.exception("Automatic DNS repair failed")
+                    actions.append({
+                        "id": "dns",
+                        "title": "اصلاح DNS ویندوز",
+                        "status": "failed",
+                        "detail": f"تغییر DNS انجام نشد ({type(exc).__name__})",
+                    })
+
+            is_wifi = "$true" if bool(request.get("is_wifi")) else "$false"
+            fix_adapter_power = "$true" if bool(request.get("fix_adapter_power")) else "$false"
+            flush_dns = "$true" if bool(request.get("flush_dns")) else "$false"
+            game_priority = "$true" if request.get("game_priority", True) is not False else "$false"
+            safe_name = adapter.replace("'", "''")
+            script = f"""
+$ErrorActionPreference = 'Stop'
+$name = '{safe_name}'
+$isWifi = {is_wifi}
+$fixAdapterPower = {fix_adapter_power}
+$flushDns = {flush_dns}
+$gamePriority = {game_priority}
+$actions = @()
+function Add-OptimizerAction($id, $title, $status, $detail) {{
+  $script:actions += [pscustomobject]@{{ id=$id; title=$title; status=$status; detail=$detail }}
+}}
+
+if ($isWifi) {{
+  try {{
+    $activeText = (& powercfg.exe /GETACTIVESCHEME 2>$null | Out-String)
+    $scheme = [regex]::Match($activeText, '[0-9a-fA-F]{{8}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{12}}')
+    if ($scheme.Success) {{
+      $sub = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
+      $setting = '12bbebe6-58d6-4636-95bb-3217ef867c1a'
+      $query = (& powercfg.exe /GETACVALUEINDEX $scheme.Value $sub $setting 2>$null | Out-String)
+      $hexValues = [regex]::Matches($query, '0x([0-9a-fA-F]{{1,8}})')
+      if ($hexValues.Count -gt 0) {{
+        $current = [Convert]::ToInt32($hexValues[$hexValues.Count - 1].Groups[1].Value, 16)
+        if ($current -gt 0) {{
+          & powercfg.exe /SETACVALUEINDEX $scheme.Value $sub $setting 0 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {{
+            & powercfg.exe /SETACTIVE $scheme.Value 2>$null | Out-Null
+            $verifyText = (& powercfg.exe /GETACVALUEINDEX $scheme.Value $sub $setting 2>$null | Out-String)
+            $verifyValues = [regex]::Matches($verifyText, '0x([0-9a-fA-F]{{1,8}})')
+            if ($verifyValues.Count -gt 0 -and [Convert]::ToInt32($verifyValues[$verifyValues.Count - 1].Groups[1].Value, 16) -eq 0) {{
+              Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'applied' 'حالت ذخیره انرژی بی‌سیم در برق شهری روی حداکثر عملکرد تنظیم شد'
+            }} else {{
+              Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'failed' 'تنظیم عملکرد Wi-Fi پس از اعمال تأیید نشد'
+            }}
+          }} else {{
+            Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'failed' 'ویندوز تنظیم عملکرد Wi-Fi را نپذیرفت'
+          }}
+        }} else {{
+          Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'already' 'حالت حداکثر عملکرد از قبل فعال بود'
+        }}
+      }} else {{
+        Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'skipped' 'تنظیم عملکرد Wi-Fi در طرح برق فعلی قابل خواندن نبود'
+      }}
+    }} else {{
+      Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'skipped' 'طرح برق فعال ویندوز شناسایی نشد'
+    }}
+  }} catch {{
+    Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'failed' 'تنظیم عملکرد Wi-Fi با خطا روبه‌رو شد'
+  }}
+}}
+
+if ($fixAdapterPower) {{
+  try {{
+    $power = Get-NetAdapterPowerManagement -Name $name -ErrorAction Stop
+    if ($power.AllowComputerToTurnOffDevice -eq 'Enabled') {{
+      $power.AllowComputerToTurnOffDevice = 'Disabled'
+      $null = $power | Set-NetAdapterPowerManagement -NoRestart -ErrorAction Stop
+      $verify = Get-NetAdapterPowerManagement -Name $name -ErrorAction Stop
+      if ($verify.AllowComputerToTurnOffDevice -eq 'Disabled') {{
+        Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'applied' 'خاموش‌شدن خودکار کارت شبکه توسط ویندوز غیرفعال شد'
+      }} else {{
+        Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'failed' 'تغییر مدیریت انرژی کارت شبکه تأیید نشد'
+      }}
+    }} elseif ($power.AllowComputerToTurnOffDevice -eq 'Disabled') {{
+      Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'already' 'خاموش‌شدن خودکار کارت شبکه از قبل غیرفعال بود'
+    }} else {{
+      Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'skipped' 'این کارت شبکه از این گزینه پشتیبانی نمی‌کند'
+    }}
+  }} catch {{
+    Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'skipped' 'تنظیم مدیریت انرژی برای این درایور در دسترس نبود'
+  }}
+}}
+
+if ($gamePriority) {{
+  try {{
+    $policyName = 'NexoraPro-CS2-GamePriority'
+    $existing = @(Get-NetQosPolicy -PolicyStore PersistentStore -ErrorAction SilentlyContinue | Where-Object {{ $_.Name -eq $policyName }})
+    if ($existing.Count -gt 0) {{
+      $policy = $existing[0]
+      if ($policy.AppPathNameMatchCondition -ieq 'cs2.exe' -and [int]$policy.DSCPAction -eq 46) {{
+        Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'already' 'قانون اولویت ترافیک CS2 از قبل فعال بود'
+      }} else {{
+        Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'skipped' 'قانونی با همین نام و تنظیم متفاوت وجود دارد؛ برای جلوگیری از بازنویسی حفظ شد'
+      }}
+    }} else {{
+      New-NetQosPolicy -Name $policyName -AppPathNameMatchCondition 'cs2.exe' -DSCPAction 46 -PriorityValue8021Action 6 -NetworkProfile All -PolicyStore PersistentStore -ErrorAction Stop | Out-Null
+      $verify = @(Get-NetQosPolicy -PolicyStore PersistentStore -ErrorAction Stop | Where-Object {{ $_.Name -eq $policyName }})
+      if ($verify.Count -gt 0 -and $verify[0].AppPathNameMatchCondition -ieq 'cs2.exe' -and [int]$verify[0].DSCPAction -eq 46) {{
+        Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'applied' 'قانون QoS برای علامت‌گذاری بسته‌های CS2 با اولویت بالا ایجاد شد'
+      }} else {{
+        Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'failed' 'قانون اولویت ترافیک پس از ایجاد تأیید نشد'
+      }}
+    }}
+  }} catch {{
+    Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'skipped' 'قابلیت QoS در این نسخه یا پیکربندی ویندوز در دسترس نبود'
+  }}
+}}
+
+if ($flushDns) {{
+  try {{
+    & ipconfig.exe /flushdns 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {{
+      Add-OptimizerAction 'dns_cache' 'پاک‌سازی کش DNS' 'applied' 'کش DNS ویندوز پس از شناسایی اختلال پاک‌سازی شد'
+    }} else {{
+      Add-OptimizerAction 'dns_cache' 'پاک‌سازی کش DNS' 'failed' 'پاک‌سازی کش DNS انجام نشد'
+    }}
+  }} catch {{
+    Add-OptimizerAction 'dns_cache' 'پاک‌سازی کش DNS' 'failed' 'پاک‌سازی کش DNS با خطا روبه‌رو شد'
+  }}
+}}
+
+[pscustomobject]@{{ ok=$true; actions=@($actions) }} | ConvertTo-Json -Compress -Depth 4
+"""
+            try:
+                result = run_hidden(
+                    ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+                    timeout=35,
+                )
+                if result.returncode == 0 and result.stdout.strip():
+                    payload = json.loads(result.stdout.strip())
+                    if isinstance(payload, dict) and payload.get("ok"):
+                        actions.extend(payload.get("actions") or [])
+                    else:
+                        actions.append({
+                            "id": "windows_optimize", "title": "تنظیمات ویندوز",
+                            "status": "failed", "detail": "خروجی معتبر از موتور تنظیمات ویندوز دریافت نشد",
+                        })
+                else:
+                    actions.append({
+                        "id": "windows_optimize", "title": "تنظیمات ویندوز",
+                        "status": "failed", "detail": "اجرای تنظیمات بهینه‌سازی ویندوز ناموفق بود",
+                    })
+            except Exception as exc:
+                logging.exception("Windows network optimization actions failed")
+                actions.append({
+                    "id": "windows_optimize", "title": "تنظیمات ویندوز",
+                    "status": "failed", "detail": f"اجرای تنظیمات ویندوز ناموفق بود ({type(exc).__name__})",
+                })
+            return {
+                "ok": True,
+                "actions": actions,
+                "msg": "عملیات بهینه‌سازی خودکار اجرا شد",
+            }
 
         if action in ("connect", "reset"):
             if not adapter or len(adapter) > 128 or any(ord(char) < 32 for char in adapter):
