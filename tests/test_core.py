@@ -148,15 +148,17 @@ class CoreTests(unittest.TestCase):
         self.assertIn("activate_existing_window", inspect.getsource(app.acquire_single_instance))
         self.assertIn("SetForegroundWindow", inspect.getsource(app.activate_existing_window))
 
-    def test_app_starts_without_uac_and_elevates_only_dns_operations(self):
+    def test_app_requests_admin_at_startup_before_initializing_ui(self):
         import inspect
         main_source = inspect.getsource(app.main)
-        self.assertNotIn("ensure_admin", main_source)
-        self.assertIn("acquire_single_instance", main_source)
+        admin_source = inspect.getsource(app.ensure_admin_startup)
+        self.assertIn("ensure_admin_startup", main_source)
+        self.assertLess(main_source.index("ensure_admin_startup"), main_source.index("acquire_single_instance"))
+        self.assertIn("is_admin()", admin_source)
+        self.assertIn('"runas"', admin_source)
+        self.assertIn("ShellExecuteW", admin_source)
+        self.assertIn("sys.executable", admin_source)
         self.assertIn("--apply-dns-request", main_source)
-        self.assertIn("_launch_privileged_dns_request", inspect.getsource(app.Api.connect_dns))
-        self.assertIn("_launch_privileged_dns_request", inspect.getsource(app.Api.reset_dns))
-        self.assertIn("ShellExecuteW", inspect.getsource(app.Api._launch_privileged_dns_request))
         self.assertIn("get_privileged_dns_result", app.HTML_UI)
         helper_source = inspect.getsource(app.apply_privileged_dns_request)
         self.assertIn("_execute_dns_action", helper_source)
@@ -166,6 +168,50 @@ class CoreTests(unittest.TestCase):
         self.assertIn("PrivilegesRequired=lowest", installer)
         self.assertIn("Flags: postinstall nowait skipifsilent", installer)
         self.assertIn('WorkingDir: "{app}"', installer)
+
+    def test_admin_startup_does_not_relaunch_on_non_windows_or_when_already_elevated(self):
+        with patch.object(app.sys, "platform", "linux"), patch.object(app, "is_admin", return_value=False):
+            self.assertTrue(app.ensure_admin_startup())
+        with patch.object(app.sys, "platform", "win32"), patch.object(app, "is_admin", return_value=True):
+            self.assertTrue(app.ensure_admin_startup())
+
+    def test_dns_cache_flush_requires_admin_and_uses_a_short_timeout(self):
+        api = object.__new__(app.Api)
+        with patch.object(app.sys, "platform", "win32"), \\
+             patch.object(app, "is_admin", return_value=False), \\
+             patch.object(app, "run_hidden") as runner:
+            denied = api.flush_dns_cache()
+        self.assertFalse(denied["ok"])
+        runner.assert_not_called()
+
+        with patch.object(app.sys, "platform", "win32"), \\
+             patch.object(app, "is_admin", return_value=True), \\
+             patch.object(app, "run_hidden", return_value=MagicMock(returncode=0)) as runner:
+            success = api.flush_dns_cache()
+        self.assertTrue(success["ok"])
+        runner.assert_called_once_with(["ipconfig", "/flushdns"], timeout=5)
+
+    def test_dns_reset_uses_bounded_shorter_waits_and_refreshes_connection_state(self):
+        api = object.__new__(app.Api)
+        api._adapter_ready = threading.Event()
+        api._adapter_ready.set()
+        api.adapter = "Wi-Fi"
+        api._connection_refresh_requested = threading.Event()
+        with patch.object(app, "is_admin", return_value=True), \\
+             patch.object(app, "_execute_dns_action", return_value={"ok": True, "msg": "ok"}) as execute:
+            result = api.reset_dns()
+        self.assertTrue(result["ok"])
+        execute.assert_called_once_with({"action": "reset", "adapter": "Wi-Fi"})
+        self.assertTrue(api._connection_refresh_requested.is_set())
+        self.assertIn("wait(timeout=2.5)", inspect.getsource(app.Api.reset_dns))
+        self.assertIn("timeout=7", inspect.getsource(app._execute_dns_action))
+
+    def test_dns_tools_show_immediate_busy_feedback_and_prevent_duplicate_requests(self):
+        self.assertIn('id="resetDnsBtn"', app.HTML_UI)
+        self.assertIn('id="flushDnsCacheBtn"', app.HTML_UI)
+        self.assertIn('button.textContent = "در حال بازنشانی…"', app.HTML_UI)
+        self.assertIn('notify("در حال پاک‌سازی کش DNS ویندوز…")', app.HTML_UI)
+        self.assertIn('if (button && button.disabled) return;', app.HTML_UI)
 
     def test_dns_action_rejects_invalid_addresses_before_running_netsh(self):
         with patch.object(app, "run_hidden") as runner:
@@ -441,10 +487,14 @@ class CoreTests(unittest.TestCase):
                        'id="connectionChartTarget"',
                        'function renderConnectionChart(history)',
                        'function refreshConnectionMonitorUI()',
-                       'setInterval(refreshConnectionMonitorUI, 6000)'):
+                       'setInterval(refreshConnectionMonitorUI, 1800)'):
             self.assertIn(marker, app.HTML_UI)
         self.assertNotIn("پاسخ به 1.1.1.1", app.HTML_UI)
         self.assertIn('"سرور DNS فعال · " + data.probe_host', app.HTML_UI)
+        self.assertIn('<path id="connectionChartLine" d=""', app.HTML_UI)
+        self.assertIn('function connectionChartPath(points)', app.HTML_UI)
+        self.assertIn('requestAnimationFrame(drawFrame)', app.HTML_UI)
+        self.assertIn('const duration = 720;', app.HTML_UI)
 
     def test_settings_icon_and_sidebar_hover_interactions_are_refined(self):
         html = app.HTML_UI
@@ -714,6 +764,9 @@ Pakete: Gesendet = 4, Empfangen = 2, Verloren = 2 (50% Verlust)
         self.assertIn("@keyframes spin", html)
         self.assertNotIn(".conn-dot, .scan-bar, .scan-bar::after, .radar::after", html)
         self.assertIn(".conn-dot, .page { animation: none !important; }", html)
+        self.assertIn('#connBadge[data-state="online"] .conn-dot', html)
+        self.assertIn("animation:nexoraOnlinePulse 1.35s ease-in-out infinite !important", html)
+        self.assertIn("@keyframes nexoraOnlinePulse", html)
 
     def test_titlebar_controls_have_clear_separation(self):
         html = app.HTML_UI
