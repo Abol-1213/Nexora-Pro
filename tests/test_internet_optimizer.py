@@ -102,6 +102,18 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
             progress_callback=progress,
         )
 
+    def test_single_gateway_timeout_does_not_trigger_a_local_link_warning(self):
+        ping_map = {
+            "192.168.1.1": metric("192.168.1.1", avg=2, loss=8.3, jitter=0.5),
+        }
+        optimizer = self._build_optimizer(ping_map=ping_map)
+        result = optimizer.diagnose({
+            "ok": True, "adapter": "Ethernet", "gateway": "192.168.1.1",
+            "dns": "192.168.1.1", "status": "Up",
+        })
+        ids = {item["id"] for item in result["findings"]}
+        self.assertNotIn("local_link_quality", ids)
+
     def test_detects_gateway_loss_as_a_local_link_issue(self):
         ping_map = {"192.168.1.1": metric("192.168.1.1", avg=80, loss=16.7, jitter=25)}
         optimizer = self._build_optimizer(ping_map=ping_map)
