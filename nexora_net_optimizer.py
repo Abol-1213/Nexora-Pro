@@ -1396,6 +1396,8 @@ $staged = {ps_quote(staged_path)}
 $target = {ps_quote(target_exe)}
 $log = {ps_quote(log_path)}
 $elevated = {elevated_flag}
+# Launch the replaced onefile executable as a fresh PyInstaller instance.
+$env:PYINSTALLER_RESET_ENVIRONMENT = '1'
 try {{
     while (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 350 }}
     Copy-Item -LiteralPath $staged -Destination $target -Force
