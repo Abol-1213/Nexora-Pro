@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 import sys
+import time
 import tempfile
 import threading
 import types
@@ -379,7 +380,7 @@ class CoreTests(unittest.TestCase):
             'internetOptimizerProgressFill',
         ):
             self.assertIn(marker, html)
-        self.assertIn("from internet_optimizer import InternetOptimizer, DNS_PROFILES", inspect.getsource(app))
+        self.assertIn("from internet_optimizer import InternetOptimizer, DNS_PROFILES", (ROOT / "nexora_net_optimizer.py").read_text(encoding="utf-8"))
         self.assertIn("def start_internet_optimization(self):", inspect.getsource(app.Api.start_internet_optimization))
         self.assertIn("threading.Thread(", inspect.getsource(app.Api.start_internet_optimization))
         self.assertIn("InternetOptimizer(", inspect.getsource(app.Api._run_internet_optimizer_worker))
