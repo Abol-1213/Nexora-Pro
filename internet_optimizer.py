@@ -226,12 +226,17 @@ class InternetOptimizer:
             if len(response) < 12:
                 raise ValueError("DNS response is incomplete")
             response_id, flags = struct.unpack("!HH", response[:4])
+            question_count, answer_count = struct.unpack("!HH", response[4:8])
+            rcode = int(flags & 0x000F)
             if response_id != transaction_id or not (flags & 0x8000):
                 raise ValueError("DNS response did not match the query")
+            if question_count < 1 or rcode != 0 or answer_count < 1:
+                raise ValueError("DNS response contained no successful answer")
             return {
                 "ok": True,
                 "latency_ms": round(elapsed, 1),
-                "rcode": int(flags & 0x000F),
+                "rcode": rcode,
+                "answer_count": answer_count,
                 "host": str(parsed),
             }
         except (OSError, ValueError, UnicodeError) as exc:
