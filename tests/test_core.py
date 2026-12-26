@@ -706,8 +706,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.4.0', html)
-        self.assertIn('id="aboutVersion">1.4.0', html)
+        self.assertIn(f'id="currentVersion">{app.APP_VERSION}', html)
+        self.assertIn(f'id="aboutVersion">{app.APP_VERSION}', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
@@ -1062,6 +1062,34 @@ Pakete: Gesendet = 4, Empfangen = 2, Verloren = 2 (50% Verlust)
         self.assertEqual(payload, b'{"ok": true}')
         self.assertEqual(request.call_count, 2)
         self.assertEqual(request.call_args.kwargs["timeout"], 18)
+
+    def test_tls_certificate_failure_uses_windows_schannel_fallback(self):
+        api = object.__new__(app.Api)
+        failure = app.urllib.error.URLError(
+            "[SSL: CERTIFICATE_VERIFY_FAILED] unable to get issuer certificate"
+        )
+        with patch.object(app.sys, "platform", "win32"), \
+             patch.object(app.urllib.request, "urlopen", side_effect=failure) as request, \
+             patch.object(app.Api, "_fetch_update_response_with_schannel",
+                          return_value=("https://api.github.com/test", b"release-data")) as fallback:
+            final_url, payload = api._fetch_update_response(
+                "https://api.github.com/test", timeout=18, max_bytes=1024,
+            )
+        self.assertEqual(final_url, "https://api.github.com/test")
+        self.assertEqual(payload, b"release-data")
+        self.assertEqual(request.call_count, 1)
+        fallback.assert_called_once()
+        self.assertEqual(fallback.call_args.args[1:], (18, 1024))
+
+    def test_updater_schannel_fallback_keeps_certificate_verification_enabled(self):
+        source = inspect.getsource(app.Api._fetch_update_response_with_schannel)
+        self.assertIn('"--proto"', source)
+        self.assertIn('"--proto-redir"', source)
+        self.assertIn('"=https"', source)
+        self.assertNotIn('"--insecure"', source)
+        self.assertNotIn('"-k"', source)
+        curl_source = inspect.getsource(app.Api._windows_schannel_curl)
+        self.assertIn('"schannel"', curl_source.lower())
 
     def test_version_mirror_requires_a_valid_published_sha256(self):
         api = object.__new__(app.Api)
