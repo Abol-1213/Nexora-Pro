@@ -163,7 +163,11 @@ class CoreTests(unittest.TestCase):
         self.assertIn("--dns-worker", main_source)
         worker_loop = inspect.getsource(app.run_privileged_dns_worker)
         self.assertIn("_parent_process_is_alive(parent_pid)", worker_loop)
-        self.assertIn("_execute_dns_action(request)", worker_loop)
+        self.assertIn("_serve_dns_named_pipe_once(pipe_handle, parent_pid)", worker_loop)
+        self.assertIn("_handle_dns_worker_payload", worker_loop + inspect.getsource(app._serve_dns_named_pipe_once))
+        self.assertIn("GetNamedPipeClientProcessId", inspect.getsource(app._serve_dns_named_pipe_once))
+        self.assertIn("PIPE_REJECT_REMOTE_CLIENTS", inspect.getsource(app._create_dns_named_pipe))
+        self.assertIn("_current_user_sid_string", inspect.getsource(app._create_dns_named_pipe))
         self.assertIn("get_privileged_dns_result", app.HTML_UI)
         helper_source = inspect.getsource(app.apply_privileged_dns_request)
         self.assertIn("_execute_dns_action", helper_source)
@@ -181,7 +185,7 @@ class CoreTests(unittest.TestCase):
         with patch.object(app.sys, "platform", "win32"), patch.object(app, "is_admin", return_value=True):
             self.assertTrue(app.start_privileged_dns_worker())
 
-    def test_dns_cache_flush_runs_directly_when_admin_or_queues_to_startup_worker(self):
+    def test_dns_cache_flush_runs_directly_or_through_the_authenticated_worker(self):
         api = object.__new__(app.Api)
         api._connection_refresh_requested = threading.Event()
         with patch.object(app.sys, "platform", "win32"):
@@ -195,28 +199,49 @@ class CoreTests(unittest.TestCase):
         with patch.object(app.sys, "platform", "win32"):
             with patch.object(app, "is_admin", return_value=False):
                 with patch.object(api, "_launch_privileged_dns_request",
-                                  return_value={"ok": True, "pending": True, "request_id": "a" * 32}) as queue:
-                    pending = api.flush_dns_cache()
-        self.assertTrue(pending["pending"])
-        queue.assert_called_once_with({"action": "flush"})
+                                  return_value={"ok": True, "msg": "done"}) as send:
+                    result = api.flush_dns_cache()
+        self.assertTrue(result["ok"])
+        send.assert_called_once_with({"action": "flush"})
 
-    def test_dns_worker_executes_queued_requests_and_exits_with_its_parent(self):
+    def test_dns_worker_rejects_requests_from_any_process_other_than_its_ui_parent(self):
         import json
-        with tempfile.TemporaryDirectory() as directory:
-            app.DNS_REQUEST_DIR = Path(directory)
-            request_id = "a" * 32
-            request_path, result_path = app._dns_request_files(request_id)
-            request_path.write_text(json.dumps({"action": "flush", "created_at": app.time.time(), "parent_pid": 98765}), encoding="utf-8")
-            with patch.object(app.sys, "platform", "win32"):
-                with patch.object(app, "is_admin", return_value=True):
-                    with patch.object(app, "_parent_process_is_alive", side_effect=[True, False]):
-                        with patch.object(app, "_execute_dns_action", return_value={"ok": True, "msg": "done"}) as execute:
-                            with patch.object(app.time, "sleep"):
-                                code = app.run_privileged_dns_worker(98765, directory)
-            self.assertEqual(code, 0)
-            execute.assert_called_once()
-            self.assertTrue(result_path.exists())
-            self.assertFalse(app._dns_worker_ready_path(98765).exists())
+        payload = json.dumps({"action": "flush"}).encode("utf-8")
+        with patch.object(app, "_execute_dns_action") as execute:
+            rejected = app._handle_dns_worker_payload(payload, client_pid=98766, parent_pid=98765)
+        self.assertFalse(rejected["ok"])
+        execute.assert_not_called()
+
+        with patch.object(app, "_execute_dns_action", return_value={"ok": True, "msg": "done"}) as execute:
+            accepted = app._handle_dns_worker_payload(payload, client_pid=98765, parent_pid=98765)
+        self.assertTrue(accepted["ok"])
+        execute.assert_called_once_with({"action": "flush"})
+
+    def test_dns_worker_rejects_invalid_json_and_unknown_actions(self):
+        with patch.object(app, "_execute_dns_action") as execute:
+            malformed = app._handle_dns_worker_payload(b"not-json", client_pid=42, parent_pid=42)
+            unknown = app._handle_dns_worker_payload(b'{"action":"run"}', client_pid=42, parent_pid=42)
+        self.assertFalse(malformed["ok"])
+        self.assertFalse(unknown["ok"])
+        execute.assert_not_called()
+
+    def test_dns_pipe_client_calls_named_pipe_with_bounded_timeout(self):
+        api = object.__new__(app.Api)
+        response = {"ok": True, "msg": "done"}
+        encoded = json.dumps(response).encode("utf-8")
+        fake_kernel = MagicMock()
+        def fake_call(name, incoming, incoming_size, outgoing, outgoing_size, bytes_read, timeout):
+            ctypes.memmove(outgoing, encoded, len(encoded))
+            ctypes.cast(bytes_read, ctypes.POINTER(ctypes.c_ulong)).contents.value = len(encoded)
+            return True
+        fake_kernel.CallNamedPipeW = fake_call
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app.ctypes, "windll", SimpleNamespace(kernel32=fake_kernel), create=True):
+                with patch.object(app.os, "getpid", return_value=777):
+                    result = app._dns_pipe_exchange({"action": "flush"}, timeout_ms=9000)
+        self.assertEqual(result, response)
+        self.assertIn("CallNamedPipeW", inspect.getsource(app._dns_pipe_exchange))
+        self.assertIn("GetNamedPipeClientProcessId", inspect.getsource(app._serve_dns_named_pipe_once))
 
     def test_dns_cache_flush_action_does_not_require_a_network_adapter(self):
         with patch.object(app, "run_hidden", return_value=MagicMock(returncode=0)) as runner:
