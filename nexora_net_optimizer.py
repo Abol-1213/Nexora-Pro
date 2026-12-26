@@ -3036,6 +3036,8 @@ try {{
         return result
 
     def connect_dns(self, name, primary, secondary):
+        if not self._adapter_ready.wait(timeout=8):
+            return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ لحظه‌ای بعد دوباره تلاش کنید"}
         try:
             primary_ip = ipaddress.ip_address(str(primary).strip())
             secondary_ip = ipaddress.ip_address(str(secondary).strip())
@@ -3055,6 +3057,8 @@ try {{
         return result
 
     def reset_dns(self):
+        if not self._adapter_ready.wait(timeout=8):
+            return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ لحظه‌ای بعد دوباره تلاش کنید"}
         request = {"action": "reset", "adapter": self.adapter}
         if not is_admin():
             return self._launch_privileged_dns_request(request)
