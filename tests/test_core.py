@@ -3,6 +3,7 @@ import inspect
 import os
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest.mock import MagicMock, patch
@@ -30,11 +31,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.6",
+            "tag_name": "v1.2.7",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.6",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.7",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -42,7 +43,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.2.6")
+        self.assertEqual(result["latest_version"], "1.2.7")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -321,6 +322,77 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(result["latest_version"], "1.2.1")
         self.assertFalse(result["is_update"])
 
+    def test_dns_provider_is_identified_from_the_actual_active_resolvers(self):
+        self.assertEqual(
+            app.identify_dns_profile("1.1.1.1, 1.0.0.1"),
+            "Cloudflare Gaming Anycast",
+        )
+        self.assertEqual(
+            app.identify_dns_profile("192.168.1.1"),
+            "DNS مودم / سفارشی",
+        )
+        self.assertEqual(app.identify_dns_profile(""), "DNS شناسایی نشد")
+
+    def test_connection_status_api_returns_a_copy_of_cached_history(self):
+        api = object.__new__(app.Api)
+        api._connection_lock = threading.Lock()
+        api._connection_state = {
+            "ok": True, "status": "online", "latency_ms": 24.0,
+            "history": [{"timestamp": 1, "latency_ms": 24.0, "status": "online"}],
+        }
+        snapshot = api.connection_status()
+        snapshot["history"][0]["latency_ms"] = 900
+        self.assertEqual(api.connection_status()["history"][0]["latency_ms"], 24.0)
+
+    def test_network_monitor_probes_icmp_then_uses_tcp_fallback(self):
+        api = object.__new__(app.Api)
+        with patch.object(app, "ping_ip", return_value={"loss": 100, "avg": 999}), \
+             patch.object(app.socket, "create_connection") as connect:
+            connect.return_value.__enter__.return_value = object()
+            result = api._probe_external_connection()
+        self.assertTrue(result["reachable"])
+        self.assertEqual(result["method"], "TCP")
+        self.assertEqual(connect.call_args.args[0], ("1.1.1.1", 53))
+
+    def test_network_monitor_has_bounded_background_polling(self):
+        source = inspect.getsource(app.Api._connection_monitor_loop)
+        self.assertIn("self.network_overview()", source)
+        self.assertIn("self._connection_stop.wait(6.0)", source)
+        self.assertIn("history[-24:]", source)
+        self.assertIn("threading.Thread(target=self._connection_monitor_loop", inspect.getsource(app.Api.__init__))
+
+    def test_large_game_art_is_loaded_only_when_requested(self):
+        source = inspect.getsource(app.Api.__init__)
+        self.assertIn('self.game_arts = {"cs2": get_game_art_uri("cs2")}', source)
+        self.assertNotIn('{k: get_game_art_uri(k) for k in GAME_DNS}', source)
+        self.assertIn("if game_key not in self.game_arts:", inspect.getsource(app.Api.game_art))
+        self.assertIn("loadGameArtwork(key)", app.HTML_UI)
+        init_ui = app.HTML_UI[app.HTML_UI.index("async function initUI()"):app.HTML_UI.index("function renderTable(")]
+        self.assertNotIn("api.game_art(key).then", init_ui)
+
+    def test_connection_chart_and_resolver_details_are_on_the_home_screen(self):
+        for marker in ('id="connectionHistoryChart"', 'id="connectionStatusChip"',
+                       'id="connectionDnsName"', 'id="connectionPingValue"',
+                       'function renderConnectionChart(history)',
+                       'function refreshConnectionMonitorUI()',
+                       'setInterval(refreshConnectionMonitorUI, 6000)'):
+            self.assertIn(marker, app.HTML_UI)
+
+    def test_settings_icon_and_sidebar_hover_interactions_are_refined(self):
+        html = app.HTML_UI
+        self.assertIn('class="nav-icon nav-icon-settings"', html)
+        self.assertIn('M9.8 2.8h4.4', html)
+        self.assertIn(".nav:hover::after", html)
+        self.assertIn(".nav.active::before", html)
+        self.assertIn("@media(prefers-reduced-motion:reduce)", html)
+
+    def test_startup_bridge_retry_uses_backoff_instead_of_busy_polling(self):
+        html = app.HTML_UI
+        self.assertIn("scheduleNexoraUIBootstrap()", html)
+        self.assertIn("Math.min(3000, 300 * Math.pow(1.65", html)
+        self.assertNotIn("setInterval(bootNexoraUI, 250)", html)
+        self.assertNotIn("}, 350);", html)
+
     def test_initial_state_does_not_transfer_large_image_data_uris(self):
         state_source = inspect.getsource(app.Api.state)
         self.assertNotIn('"art": self.game_arts', state_source)
@@ -335,8 +407,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.5', html)
-        self.assertIn('id="aboutVersion">1.2.5', html)
+        self.assertIn('id="currentVersion">1.2.6', html)
+        self.assertIn('id="aboutVersion">1.2.6', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")

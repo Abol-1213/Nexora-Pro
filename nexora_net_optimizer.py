@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import secrets
+import socket
 import ssl
 import zipfile
 import logging
@@ -58,7 +59,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.5"
+APP_VERSION = "1.2.6"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -347,6 +348,24 @@ VIP_SERVERS = [
     {"name": "OpenDNS", "primary": "208.67.222.222", "secondary": "208.67.220.220"},
     {"name": "NextDNS", "primary": "45.90.28.0", "secondary": "45.90.30.0"},
 ]
+
+
+def identify_dns_profile(dns_value: str) -> str:
+    """Identify a configured DNS provider from the actual active resolver IPs."""
+    addresses = set(re.findall(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", str(dns_value or "")))
+    if not addresses:
+        return "DNS شناسایی نشد"
+    candidates = []
+    profiles = [server for game in GAME_DNS.values() for server in game["servers"]]
+    profiles.extend(VIP_SERVERS)
+    for server in profiles:
+        primary = server.get("primary", "")
+        secondary = server.get("secondary", "")
+        if primary and secondary and {primary, secondary}.issubset(addresses):
+            return server["name"]
+        if primary in addresses:
+            candidates.append(server["name"])
+    return candidates[0] if candidates else "DNS مودم / سفارشی"
 
 
 def init_db():
@@ -1048,6 +1067,69 @@ HTML_UI = r"""<!DOCTYPE html>
   .hero-banner.valorant-mode #gameHeroImg { object-fit:cover !important; object-position:center center !important; width:100% !important; height:100% !important; padding:0 !important; background:#080b11 !important; transform:none !important; }
   .hero-banner.valorant-mode .hero-backdrop { display:none !important; }
 
+  .connection-monitor { min-width:0; padding:17px 19px; border:1px solid rgba(75,193,236,.18); border-radius:17px; background:radial-gradient(ellipse at 92% 0%,rgba(34,176,208,.095),transparent 40%),linear-gradient(145deg,rgba(17,24,34,.97),rgba(9,13,20,.98)); box-shadow:0 12px 30px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.035); }
+  .connection-monitor-heading { display:flex; justify-content:space-between; align-items:center; gap:14px; margin-bottom:15px; }
+  .connection-monitor-kicker { color:#74d7ff; font-size:9px; font-weight:900; letter-spacing:1.9px; }
+  .connection-monitor-title { color:#f8fafc; font-size:15px; font-weight:950; margin-top:3px; }
+  .connection-monitor-subtitle { color:var(--muted); font-size:10px; margin-top:3px; }
+  .connection-monitor-actions { display:flex; align-items:center; gap:9px; }
+  .connection-status-chip { display:inline-flex; align-items:center; gap:7px; padding:7px 11px; border:1px solid rgba(255,255,255,.1); border-radius:999px; background:rgba(255,255,255,.035); color:#cbd5e1; font-size:10px; font-weight:850; white-space:nowrap; }
+  .connection-status-chip i { width:7px; height:7px; flex:0 0 7px; border-radius:50%; background:#94a3b8; box-shadow:0 0 10px currentColor; }
+  .connection-status-chip[data-state="online"] { color:#86efac; border-color:rgba(52,211,153,.28); background:rgba(34,197,94,.07); }
+  .connection-status-chip[data-state="online"] i { background:#34d399; }
+  .connection-status-chip[data-state="local"] { color:#fcd47c; border-color:rgba(245,158,11,.28); background:rgba(245,158,11,.07); }
+  .connection-status-chip[data-state="local"] i { background:#f59e0b; }
+  .connection-status-chip[data-state="offline"] { color:#fca5a5; border-color:rgba(248,113,113,.28); background:rgba(248,113,113,.07); }
+  .connection-status-chip[data-state="offline"] i { background:#f87171; }
+  .connection-refresh-btn { display:grid; place-items:center; width:32px; height:32px; border:1px solid rgba(255,255,255,.11); border-radius:9px; color:#b8c5d6; background:rgba(255,255,255,.035); cursor:pointer; transition:transform .2s ease,color .2s ease,border-color .2s ease,background .2s ease; }
+  .connection-refresh-btn:hover { color:#74d7ff; border-color:rgba(116,215,255,.35); background:rgba(56,189,248,.09); transform:rotate(35deg); }
+  .connection-refresh-btn svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .connection-monitor-grid { display:grid; grid-template-columns:minmax(245px,.8fr) minmax(0,1.65fr); gap:17px; align-items:stretch; }
+  .connection-overview { display:grid; align-content:start; gap:13px; }
+  .connection-main-state { display:flex; align-items:center; gap:11px; min-width:0; }
+  .connection-state-symbol { display:grid; place-items:center; width:43px; height:43px; flex:0 0 43px; border-radius:13px; color:#7dd3fc; background:rgba(56,189,248,.10); border:1px solid rgba(56,189,248,.16); }
+  .connection-state-symbol svg { width:25px; height:25px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .connection-state-symbol[data-state="online"] { color:#6ee7b7; background:rgba(52,211,153,.09); border-color:rgba(52,211,153,.18); }
+  .connection-state-symbol[data-state="local"] { color:#fcd47c; background:rgba(245,158,11,.08); border-color:rgba(245,158,11,.18); }
+  .connection-state-symbol[data-state="offline"] { color:#fca5a5; background:rgba(248,113,113,.08); border-color:rgba(248,113,113,.18); }
+  .connection-main-state strong { display:block; color:#f8fafc; font-size:13px; font-weight:900; }
+  .connection-main-state small { display:block; margin-top:4px; color:#93a4b8; font-size:9px; line-height:1.7; }
+  .connection-facts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+  .connection-facts > div { min-width:0; display:grid; gap:4px; padding:9px 10px; border:1px solid rgba(255,255,255,.06); border-radius:10px; background:rgba(255,255,255,.025); }
+  .connection-facts span { color:#8c9bae; font-size:9px; }
+  .connection-facts strong { overflow:hidden; color:#e7edf5; font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+  .connection-dns-card { display:grid; gap:4px; padding:10px 12px; border:1px solid rgba(250,204,21,.14); border-radius:11px; background:rgba(250,204,21,.035); }
+  .connection-dns-card span { color:#aab8c8; font-size:9px; }
+  .connection-dns-card strong { color:#ffe08a; font-size:12px; }
+  .connection-dns-card small { overflow-wrap:anywhere; color:#aab8c8; font-size:9px; direction:ltr; text-align:right; }
+  .connection-chart-panel { min-width:0; display:flex; flex-direction:column; padding:11px 13px 8px; border:1px solid rgba(255,255,255,.065); border-radius:13px; background:linear-gradient(145deg,rgba(7,12,19,.78),rgba(14,20,29,.72)); }
+  .connection-chart-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .connection-chart-heading > div { display:grid; gap:4px; }
+  .connection-chart-heading strong { color:#edf4fc; font-size:10px; }
+  .connection-chart-heading small,.connection-chart-heading > span { color:#8494a8; font-size:9px; }
+  .connection-chart-heading > span { white-space:nowrap; }
+  .connection-chart-wrap { position:relative; height:126px; margin-top:8px; }
+  .connection-chart-wrap svg { display:block; width:100%; height:100%; overflow:visible; }
+  .connection-chart-grid { fill:none; stroke:rgba(148,163,184,.13); stroke-width:1; stroke-dasharray:3 7; }
+  #connectionChartLine { filter:drop-shadow(0 0 5px rgba(53,214,161,.28)); }
+  .connection-chart-empty { position:absolute; inset:0; display:grid; place-items:center; color:#75869b; font-size:9px; text-align:center; pointer-events:none; }
+  .connection-chart-empty.hidden { display:none; }
+  .connection-chart-foot { display:flex; justify-content:space-between; gap:12px; color:#728197; font-size:8px; }
+  .nav { position:relative; isolation:isolate; overflow:hidden; }
+  .nav::after { content:""; position:absolute; z-index:0; inset:0; pointer-events:none; background:linear-gradient(105deg,transparent 28%,rgba(255,255,255,.075) 48%,transparent 68%); transform:translateX(125%); transition:transform .65s cubic-bezier(.2,.7,.2,1); }
+  .nav > span { position:relative; z-index:1; }
+  .nav:hover::after { transform:translateX(-125%); }
+  .nav:hover:not(.active) { transform:translateX(-4px) scale(1.012); background:linear-gradient(95deg,rgba(255,255,255,.055),rgba(255,255,255,.018)); border-color:rgba(255,255,255,.09); box-shadow:0 8px 20px rgba(0,0,0,.16); }
+  .nav:hover .nav-icon { transform:translateY(-2px) rotate(-4deg); box-shadow:0 6px 15px rgba(0,0,0,.2); }
+  .nav.active::before { content:""; position:absolute; right:0; top:9px; bottom:9px; width:3px; border-radius:5px; background:linear-gradient(180deg,#fff1ad,#d5a12b,#49c8ed); box-shadow:0 0 12px rgba(250,204,21,.38); }
+  .nav:active { transform:scale(.985); }
+  #connBadge[data-state="online"] { border-color:rgba(52,211,153,.3); background:linear-gradient(135deg,rgba(34,197,94,.12),rgba(20,24,33,.95)); }
+  #connBadge[data-state="local"] { border-color:rgba(245,158,11,.3); }
+  #connBadge[data-state="offline"] { border-color:rgba(248,113,113,.3); }
+  @media(max-width:980px) { .connection-monitor-grid { grid-template-columns:1fr; } }
+  @media(max-width:700px) { .connection-monitor { padding:13px; } .connection-monitor-heading { align-items:flex-start; } .connection-facts { grid-template-columns:1fr; } .connection-chart-heading { align-items:flex-start; flex-direction:column; } .connection-chart-foot { flex-direction:column; gap:4px; } }
+  @media(prefers-reduced-motion:reduce) { .nav,.nav::after,.nav-icon,.connection-refresh-btn { transition:none !important; } .nav:hover .nav-icon,.connection-refresh-btn:hover { transform:none !important; } }
+
 </style>
 </head>
 <body>
@@ -1074,7 +1156,7 @@ HTML_UI = r"""<!DOCTYPE html>
       <span>DNS بازی‌ها</span>
     </button>
     <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)">
-      <span class="nav-icon nav-icon-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="m19.2 13.8.1.1a1.55 1.55 0 0 1-2.2 2.2l-.1-.1a1.55 1.55 0 0 0-2.65 1.1v.15a1.55 1.55 0 0 1-3.1 0v-.15a1.55 1.55 0 0 0-2.65-1.1l-.1.1a1.55 1.55 0 0 1-2.2-2.2l.1-.1a1.55 1.55 0 0 0-1.1-2.65h-.15a1.55 1.55 0 0 1 0-3.1h.15a1.55 1.55 0 0 0 1.1-2.65l-.1-.1a1.55 1.55 0 0 1 2.2-2.2l.1.1a1.55 1.55 0 0 0 2.65-1.1v-.15a1.55 1.55 0 0 1 3.1 0v.15a1.55 1.55 0 0 0 2.65 1.1l.1-.1a1.55 1.55 0 0 1 2.2 2.2l-.1.1a1.55 1.55 0 0 0 1.1 2.65h.15a1.55 1.55 0 0 1 0 3.1h-.15a1.55 1.55 0 0 0-1.1 2.65Z"/></svg></span>
+      <span class="nav-icon nav-icon-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.8 2.8h4.4l.65 2.1c.55.2 1.06.49 1.53.85l2.13-.58 2.2 3.8-1.55 1.55c.08.54.08 1.1 0 1.64l1.55 1.55-2.2 3.8-2.13-.58c-.47.36-.98.65-1.53.85l-.65 2.1H9.8l-.65-2.1a7.3 7.3 0 0 1-1.53-.85l-2.13.58-2.2-3.8 1.55-1.55a6.3 6.3 0 0 1 0-1.64L3.29 8.97l2.2-3.8 2.13.58c.47-.36.98-.65 1.53-.85l.65-2.1Z"/><circle cx="12" cy="11.3" r="2.8"/></svg></span>
       <span>تنظیمات</span>
     </button>
     <button class="nav" data-title="درباره برنامه" onclick="openTab('about', this)">
@@ -1086,7 +1168,7 @@ HTML_UI = r"""<!DOCTYPE html>
   <section class="main">
     <div class="top">
       <div id="tabTitle" class="page-title-chip">DNS بازی‌ها</div>
-      <div class="conn-badge">
+      <div class="conn-badge" id="connBadge" data-state="checking">
         <span class="conn-dot"></span>
         <span id="connText">در حال بررسی</span>
       </div>
@@ -1116,6 +1198,77 @@ HTML_UI = r"""<!DOCTYPE html>
           <div class="kpi"><div class="kpi-label">پکت‌لاس</div><div class="kpi-val" id="kpiLoss">--</div></div>
           <div class="kpi"><div class="kpi-label">DNS فعال</div><div class="kpi-val" id="kpiActive">DHCP</div></div>
         </div>
+
+        <section class="connection-monitor" aria-live="polite">
+          <div class="connection-monitor-heading">
+            <div>
+              <div class="connection-monitor-kicker">LIVE NETWORK MONITOR</div>
+              <div class="connection-monitor-title">وضعیت لحظه‌ای اتصال</div>
+              <div class="connection-monitor-subtitle">اتصال اینترنت، DNS فعال و کیفیت پاسخ شبکه</div>
+            </div>
+            <div class="connection-monitor-actions">
+              <span class="connection-status-chip" id="connectionStatusChip" data-state="checking">
+                <i></i><span id="connectionStatusChipText">در حال بررسی</span>
+              </span>
+              <button id="connectionRefreshBtn" class="connection-refresh-btn" onclick="requestConnectionRefresh()" title="تازه‌سازی وضعیت اتصال" aria-label="تازه‌سازی وضعیت اتصال">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="connection-monitor-grid">
+            <div class="connection-overview">
+              <div class="connection-main-state">
+                <span class="connection-state-symbol" id="connectionStateSymbol">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 12.5a17 17 0 0 1 22 0M9.5 17a10.5 10.5 0 0 1 13 0M13.5 21.5a4 4 0 0 1 5 0"/><circle cx="16" cy="26" r="1.2"/></svg>
+                </span>
+                <div>
+                  <strong id="connectionStatusTitle">در حال سنجش اتصال</strong>
+                  <small id="connectionStatusDescription">در حال بررسی کارت شبکه و دسترسی اینترنت</small>
+                </div>
+              </div>
+              <div class="connection-facts">
+                <div><span>کارت شبکه</span><strong id="connectionAdapterName">—</strong></div>
+                <div><span>سرعت لینک</span><strong id="connectionLinkSpeed">—</strong></div>
+                <div><span>پینگ اینترنت</span><strong id="connectionPingValue">—</strong></div>
+              </div>
+              <div class="connection-dns-card">
+                <span>DNS فعال ویندوز</span>
+                <strong id="connectionDnsName">در حال شناسایی</strong>
+                <small id="connectionDnsAddresses">—</small>
+              </div>
+            </div>
+            <div class="connection-chart-panel">
+              <div class="connection-chart-heading">
+                <div><strong>نمودار کیفیت اتصال</strong><small>پاسخ به 1.1.1.1 · تاریخچه زنده</small></div>
+                <span id="connectionLastUpdated">در انتظار اولین نمونه</span>
+              </div>
+              <div class="connection-chart-wrap">
+                <svg id="connectionHistoryChart" viewBox="0 0 800 160" preserveAspectRatio="none" role="img" aria-label="نمودار تاریخچه پینگ اینترنت">
+                  <defs>
+                    <linearGradient id="connectionAreaGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#35d6a1" stop-opacity=".28"/>
+                      <stop offset="100%" stop-color="#35d6a1" stop-opacity="0"/>
+                    </linearGradient>
+                    <linearGradient id="connectionLineGradient" x1="0" y1="0" x2="1" y2="0">
+                      <stop offset="0%" stop-color="#35d6a1"/>
+                      <stop offset="55%" stop-color="#55c9ef"/>
+                      <stop offset="100%" stop-color="#e7c45e"/>
+                    </linearGradient>
+                  </defs>
+                  <path class="connection-chart-grid" d="M12 30H788M12 75H788M12 120H788"/>
+                  <polygon id="connectionChartArea" points="" fill="url(#connectionAreaGradient)"/>
+                  <polyline id="connectionChartLine" points="" fill="none" stroke="url(#connectionLineGradient)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                  <circle id="connectionChartLast" cx="12" cy="75" r="5" fill="#e7c45e" stroke="#101720" stroke-width="3"/>
+                </svg>
+                <div id="connectionChartEmpty" class="connection-chart-empty">پس از اولین سنجش، نمودار در این قسمت نمایش داده می‌شود</div>
+              </div>
+              <div class="connection-chart-foot">
+                <span>پایدارتر: خط پایین‌تر</span>
+                <span>این نمودار پینگ مسیر بازی را اندازه نمی‌گیرد</span>
+              </div>
+            </div>
+          </div>
+        </section>
 
         <div class="controls">
           <div id="gamesDrop" class="games-drop">
@@ -1298,6 +1451,8 @@ HTML_UI = r"""<!DOCTYPE html>
   let gameKey = "cs2";
   let gamesMeta = {};
   let bestScannedServer = null;
+  let gameArtworkLoads = {};
+  let connectionPollTimer = null;
   let toastTimer = null;
   let updateChecked = false;
 
@@ -1341,9 +1496,55 @@ HTML_UI = r"""<!DOCTYPE html>
 
   function toggleDrop(e) {
     e.stopPropagation();
-    document.getElementById("gamesDrop").classList.toggle("open");
+    const menu = document.getElementById("gamesDrop");
+    menu.classList.toggle("open");
+    if (menu.classList.contains("open")) {
+      Object.keys(gamesMeta).forEach(key => loadGameArtwork(key).catch(() => {}));
+    }
   }
   document.addEventListener("click", () => document.getElementById("gamesDrop").classList.remove("open"));
+
+  async function loadGameArtwork(key) {
+    const game = gamesMeta[key];
+    if (!game) return "";
+    if (game.art) return game.art;
+    if (gameArtworkLoads[key]) return gameArtworkLoads[key];
+    gameArtworkLoads[key] = (async () => {
+      try {
+        const art = await window.pywebview.api.game_art(key);
+        if (!art) throw new Error("Artwork unavailable");
+        game.art = art;
+        const menuImage = document.querySelector('.game-item[data-key="' + key + '"] img');
+        if (menuImage) menuImage.src = art;
+        if (gameKey === key) {
+          const hero = document.getElementById("gameHeroImg");
+          const backdrop = document.getElementById("gameHeroBackdrop");
+          hero.src = art;
+          hero.style.opacity = "1";
+          backdrop.style.backgroundImage = 'url("' + String(art).replace(/"/g, "%22") + '")';
+        }
+        return art;
+      } catch (error) {
+        try {
+          const fallback = await window.pywebview.api.game_art_fallback(key);
+          game.art = fallback;
+          const menuImage = document.querySelector('.game-item[data-key="' + key + '"] img');
+          if (menuImage) menuImage.src = fallback;
+          if (gameKey === key) {
+            const hero = document.getElementById("gameHeroImg");
+            hero.src = fallback;
+            hero.style.opacity = "1";
+          }
+          return fallback;
+        } catch (_) {
+          throw error;
+        }
+      } finally {
+        delete gameArtworkLoads[key];
+      }
+    })();
+    return gameArtworkLoads[key];
+  }
 
   function applyGameHero(key) {
     const g = gamesMeta[key];
@@ -1355,14 +1556,23 @@ HTML_UI = r"""<!DOCTYPE html>
     heroBanner.classList.toggle("valorant-mode", key === "valorant");
     const setArtwork = (src) => {
       hero.src = src;
+      hero.style.opacity = "1";
       backdrop.style.backgroundImage = 'url("' + String(src).replace(/"/g, "%22") + '")';
     };
     hero.onerror = async () => {
       hero.onerror = null;
-      const fallback = await window.pywebview.api.game_art_fallback(key);
-      setArtwork(fallback);
+      try {
+        const fallback = await window.pywebview.api.game_art_fallback(key);
+        setArtwork(fallback);
+      } catch (_) {
+        hero.style.opacity = "1";
+      }
     };
     if (g.art) setArtwork(g.art);
+    else {
+      hero.style.opacity = ".18";
+      loadGameArtwork(key).catch(() => { hero.style.opacity = "1"; });
+    }
     document.getElementById("gameHeroTag").textContent = g.tag;
     document.getElementById("gameHeroTitle").textContent = g.title;
     document.getElementById("serverCount").textContent = g.count;
@@ -1404,27 +1614,10 @@ HTML_UI = r"""<!DOCTYPE html>
 
   async function initUI() {
     const st = await window.pywebview.api.state();
-    document.getElementById("connText").textContent = st.adapter;
-    let adapterPolls = 0;
-    const adapterTimer = setInterval(async () => {
-      try {
-        const adapterState = await window.pywebview.api.current_adapter();
-        adapterPolls += 1;
-        if (adapterState.ready) {
-          document.getElementById("connText").textContent = adapterState.adapter || "Wi-Fi";
-          clearInterval(adapterTimer);
-        } else if (adapterPolls >= 60) {
-          document.getElementById("connText").textContent = "شبکه شناسایی نشد";
-          clearInterval(adapterTimer);
-        }
-      } catch (_) {
-        adapterPolls += 1;
-        if (adapterPolls >= 60) {
-          document.getElementById("connText").textContent = "شبکه در دسترس نیست";
-          clearInterval(adapterTimer);
-        }
-      }
-    }, 350);
+    document.getElementById("connText").textContent = "در حال سنجش اتصال…";
+    // The default CS2 hero is already embedded in startup HTML; keep it cached without another bridge transfer.
+    const defaultHero = document.getElementById("gameHeroImg").src;
+    if (st.games && st.games.cs2 && defaultHero) st.games.cs2.art = defaultHero;
     // Logos and the default hero are already embedded in the HTML before the window appears.
     document.getElementById("aboutVersion").textContent = st.version || APP_VERSION;
     if (st.version) {
@@ -1452,16 +1645,10 @@ HTML_UI = r"""<!DOCTYPE html>
       btn.append(img, label);
       btn.onclick = () => pickGame(key);
       menu.appendChild(btn);
-      // Do not block dashboard rendering while artwork is transferred.
-      window.pywebview.api.game_art(key).then(art => {
-        if (!art) return;
-        g.art = art;
-        img.src = art;
-        if (gameKey === key) applyGameHero(key);
-      }).catch(() => { img.src = ""; });
+      if (g.art) img.src = g.art; // Other large artworks are fetched only after the user opens the game menu.
     });
     applyGameHero(gameKey);
-    refreshNetworkInfo(true);
+    startConnectionMonitorUI();
   }
 
   function renderTable(targetId, rows, vip) {
@@ -1590,6 +1777,107 @@ HTML_UI = r"""<!DOCTYPE html>
     const r = await window.pywebview.api.reset_dns();
     if (r.ok) document.getElementById("kpiActive").textContent = "DHCP";
     notify(r.msg, !r.ok);
+  }
+
+  function renderConnectionChart(history) {
+    const line = document.getElementById("connectionChartLine");
+    const area = document.getElementById("connectionChartArea");
+    const last = document.getElementById("connectionChartLast");
+    const empty = document.getElementById("connectionChartEmpty");
+    const samples = (Array.isArray(history) ? history : [])
+      .filter(point => point && point.latency_ms !== null && point.latency_ms !== undefined &&
+        Number.isFinite(Number(point.latency_ms)))
+      .slice(-24);
+    if (!samples.length) {
+      line.setAttribute("points", "");
+      area.setAttribute("points", "");
+      last.style.display = "none";
+      empty.classList.remove("hidden");
+      return;
+    }
+    const maxLatency = Math.max(50, ...samples.map(point => Number(point.latency_ms)));
+    const points = samples.map((point, index) => {
+      const x = 12 + (index * 776 / Math.max(1, samples.length - 1));
+      const y = 128 - (Math.min(maxLatency, Number(point.latency_ms)) / maxLatency) * 96;
+      return { x, y };
+    });
+    const coordinates = points.map(point => point.x.toFixed(1) + "," + point.y.toFixed(1)).join(" ");
+    line.setAttribute("points", coordinates);
+    area.setAttribute("points", points[0].x.toFixed(1) + ",145 " + coordinates + " " +
+      points[points.length - 1].x.toFixed(1) + ",145");
+    last.setAttribute("cx", points[points.length - 1].x.toFixed(1));
+    last.setAttribute("cy", points[points.length - 1].y.toFixed(1));
+    last.style.display = "block";
+    empty.classList.add("hidden");
+  }
+
+  async function refreshConnectionMonitorUI() {
+    try {
+      const data = await window.pywebview.api.connection_status();
+      const labels = {
+        online: ["متصل به اینترنت", "اتصال اینترنت برقرار است"],
+        local: ["شبکه محلی فعال", "به شبکه متصل هستید؛ دسترسی اینترنت تأیید نشد"],
+        offline: ["قطع اتصال", "کارت شبکه یا مسیر اینترنت در دسترس نیست"],
+        checking: ["در حال بررسی", "در حال دریافت اطلاعات اتصال از ویندوز"]
+      };
+      const state = labels[data.status] ? data.status : "checking";
+      const label = labels[state];
+      const chip = document.getElementById("connectionStatusChip");
+      const symbol = document.getElementById("connectionStateSymbol");
+      chip.dataset.state = state;
+      document.getElementById("connectionStatusChipText").textContent = label[0];
+      symbol.dataset.state = state;
+      document.getElementById("connectionStatusTitle").textContent = label[0];
+      document.getElementById("connectionStatusDescription").textContent = data.message || label[1];
+      document.getElementById("connectionAdapterName").textContent = data.adapter || "—";
+      document.getElementById("connectionLinkSpeed").textContent = data.link_speed || "—";
+      document.getElementById("connectionPingValue").textContent =
+        data.latency_ms === null || data.latency_ms === undefined ? "—" : Number(data.latency_ms).toFixed(1) + " ms";
+      document.getElementById("connectionDnsName").textContent = data.dns_profile || "DNS شناسایی نشده";
+      document.getElementById("connectionDnsAddresses").textContent = data.dns || "DNS فعلی دریافت نشد";
+      document.getElementById("connectionLastUpdated").textContent = data.updated_at
+        ? new Date(Number(data.updated_at) * 1000).toLocaleTimeString()
+        : "در انتظار اولین نمونه";
+
+      const badge = document.getElementById("connBadge");
+      badge.dataset.state = state;
+      document.getElementById("connText").textContent =
+        state === "online" ? "آنلاین · " + (data.adapter || "شبکه") :
+        state === "local" ? "شبکه محلی · بدون تأیید اینترنت" :
+        state === "offline" ? "آفلاین" : "در حال بررسی";
+      if (document.getElementById("networkAdapterName")) {
+        document.getElementById("networkAdapterName").textContent = data.adapter || "کارت شبکه";
+        document.getElementById("networkLinkSpeed").textContent = data.link_speed || "نامشخص";
+        document.getElementById("networkIPv4").textContent = data.ipv4 || "دریافت نشد";
+        document.getElementById("networkGateway").textContent = data.gateway || "دریافت نشد";
+        document.getElementById("networkDns").textContent = data.dns || "خودکار / نامشخص";
+        document.getElementById("networkMacAddress").textContent = data.mac_address || "نامشخص";
+        document.getElementById("networkLinkText").textContent = data.adapter_status === "Up" ? "متصل" : "غیرفعال";
+        document.getElementById("networkLinkState").classList.toggle("offline", data.adapter_status !== "Up");
+      }
+      renderConnectionChart(data.history);
+    } catch (error) {
+      console.debug("Connection monitor is waiting for its first snapshot.", error);
+    }
+  }
+
+  function startConnectionMonitorUI() {
+    refreshConnectionMonitorUI();
+    if (!connectionPollTimer) connectionPollTimer = setInterval(refreshConnectionMonitorUI, 6000);
+  }
+
+  async function requestConnectionRefresh() {
+    const button = document.getElementById("connectionRefreshBtn");
+    button.disabled = true;
+    try {
+      await window.pywebview.api.refresh_connection_status();
+      await refreshConnectionMonitorUI();
+      setTimeout(refreshConnectionMonitorUI, 1500);
+    } catch (_) {
+      notify("تازه‌سازی وضعیت اتصال ناموفق بود", true);
+    } finally {
+      setTimeout(() => { button.disabled = false; }, 1200);
+    }
   }
 
   async function refreshNetworkInfo(silent = false) {
@@ -1766,27 +2054,48 @@ HTML_UI = r"""<!DOCTYPE html>
   // Retry the bridge from DOMContentLoaded/load as well, and guard against duplicate initialization.
   let nexoraUIBooted = false;
   let nexoraUIBooting = false;
+  let nexoraUIBootstrapTimer = null;
+  let nexoraUIBootstrapAttempts = 0;
+
+  function scheduleNexoraUIBootstrap() {
+    if (nexoraUIBooted || nexoraUIBooting || nexoraUIBootstrapTimer) return;
+    const delay = Math.min(3000, 300 * Math.pow(1.65, Math.min(nexoraUIBootstrapAttempts, 6)));
+    nexoraUIBootstrapTimer = setTimeout(() => {
+      nexoraUIBootstrapTimer = null;
+      bootNexoraUI();
+    }, delay);
+  }
+
   async function bootNexoraUI() {
     if (nexoraUIBooted || nexoraUIBooting) return;
     const api = window.pywebview && window.pywebview.api;
-    if (!api || typeof api.state !== "function") return;
+    if (!api || typeof api.state !== "function") {
+      nexoraUIBootstrapAttempts += 1;
+      scheduleNexoraUIBootstrap();
+      return;
+    }
     nexoraUIBooting = true;
+    let retryNeeded = false;
     try {
       await initUI();
       nexoraUIBooted = true;
-      if (nexoraUIBootstrapTimer) clearInterval(nexoraUIBootstrapTimer);
+      if (nexoraUIBootstrapTimer) clearTimeout(nexoraUIBootstrapTimer);
+      nexoraUIBootstrapTimer = null;
     } catch (error) {
-      console.error("NEXORA UI initialization failed; it will retry.", error);
+      console.error("NEXORA UI initialization failed; it will retry with backoff.", error);
       const connText = document.getElementById("connText");
       if (connText) connText.textContent = "در حال بارگذاری دوباره…";
+      nexoraUIBootstrapAttempts += 1;
+      retryNeeded = true;
     } finally {
       nexoraUIBooting = false;
+      if (retryNeeded) scheduleNexoraUIBootstrap();
     }
   }
   window.addEventListener("pywebviewready", bootNexoraUI);
   document.addEventListener("DOMContentLoaded", bootNexoraUI);
   window.addEventListener("load", bootNexoraUI);
-  const nexoraUIBootstrapTimer = setInterval(bootNexoraUI, 250);
+  scheduleNexoraUIBootstrap();
 </script>
 </body>
 </html>
@@ -1802,9 +2111,22 @@ class Api:
         self.adapter = "در حال شناسایی شبکه…"
         self._adapter_ready = threading.Event()
         self.logo = get_logo_data_uri()
-        self.game_arts = {k: get_game_art_uri(k) for k in GAME_DNS}
-        # PowerShell can take seconds; resolve the adapter after the UI is created.
+        self._game_art_lock = threading.Lock()
+        self.game_arts = {"cs2": get_game_art_uri("cs2")}
+        self._connection_lock = threading.Lock()
+        self._connection_stop = threading.Event()
+        self._connection_refresh_requested = threading.Event()
+        self._connection_state = {
+            "ok": False, "status": "checking", "message": "در حال بررسی کارت شبکه و دسترسی اینترنت",
+            "adapter": "در حال شناسایی شبکه…", "adapter_status": "Unknown",
+            "link_speed": "", "ipv4": "", "gateway": "", "mac_address": "",
+            "dns": "", "dns_profile": "در حال شناسایی DNS",
+            "latency_ms": None, "probe_host": "1.1.1.1", "probe_method": "",
+            "updated_at": None, "history": [],
+        }
+        # Slow Windows discovery and periodic probes stay off the UI/bridge thread.
         threading.Thread(target=self._detect_adapter, name="NexoraAdapterDetect", daemon=True).start()
+        threading.Thread(target=self._connection_monitor_loop, name="NexoraConnectionMonitor", daemon=True).start()
 
     def _detect_adapter(self):
         try:
@@ -1817,6 +2139,107 @@ class Api:
 
     def current_adapter(self):
         return {"ready": self._adapter_ready.is_set(), "adapter": self.adapter}
+
+    def connection_status(self):
+        """Return a fast copy of the latest background network sample."""
+        with self._connection_lock:
+            snapshot = dict(self._connection_state)
+            snapshot["history"] = [dict(point) for point in self._connection_state.get("history", [])]
+        return snapshot
+
+    def refresh_connection_status(self):
+        """Ask the background monitor to refresh adapter/DNS data immediately."""
+        self._connection_refresh_requested.set()
+        return {"ok": True, "msg": "تازه‌سازی وضعیت اتصال درخواست شد"}
+
+    def _probe_external_connection(self):
+        """Probe public internet reachability; ICMP is preferred, TCP DNS is the fallback."""
+        metrics = ping_ip("1.1.1.1", 1)
+        if int(metrics.get("loss", 100)) < 100:
+            return {"reachable": True, "latency_ms": float(metrics["avg"]), "method": "ICMP"}
+        for address in ("1.1.1.1", "8.8.8.8"):
+            started = time.perf_counter()
+            try:
+                with socket.create_connection((address, 53), timeout=1.25):
+                    elapsed = round((time.perf_counter() - started) * 1000, 1)
+                    return {"reachable": True, "latency_ms": elapsed, "method": "TCP"}
+            except OSError:
+                continue
+        return {"reachable": False, "latency_ms": None, "method": ""}
+
+    def _connection_monitor_loop(self):
+        """Update cached link/DNS/internet status off the UI thread every few seconds."""
+        overview = {}
+        last_overview = 0.0
+        self._adapter_ready.wait(timeout=4.0)
+        while not self._connection_stop.is_set():
+            now = time.monotonic()
+            refresh_requested = self._connection_refresh_requested.is_set()
+            retry_interval = 8.0 if not overview.get("ok") else 24.0
+            if refresh_requested or not overview or now - last_overview >= retry_interval:
+                self._connection_refresh_requested.clear()
+                try:
+                    overview = self.network_overview()
+                except Exception:
+                    logging.exception("Background connection overview failed")
+                    overview = {"ok": False}
+                last_overview = time.monotonic()
+
+            adapter_up = bool(
+                overview.get("ok")
+                and str(overview.get("status", "")).strip().lower() == "up"
+                and overview.get("ipv4")
+            )
+            if adapter_up:
+                try:
+                    probe = self._probe_external_connection()
+                except Exception:
+                    logging.exception("Background internet probe failed")
+                    probe = {"reachable": False, "latency_ms": None, "method": ""}
+                status = "online" if probe.get("reachable") else "local"
+                message = (
+                    "اتصال اینترنت برقرار است"
+                    if status == "online"
+                    else "به شبکه محلی متصل هستید؛ دسترسی اینترنت تأیید نشد"
+                )
+                latency = probe.get("latency_ms")
+                probe_method = probe.get("method", "")
+            elif overview.get("ok"):
+                status = "offline"
+                message = "کارت شبکه فعال یا آدرس شبکه معتبر نیست"
+                latency = None
+                probe_method = ""
+            else:
+                status = "checking"
+                message = "اطلاعات کارت شبکه هنوز از ویندوز دریافت نشده است"
+                latency = None
+                probe_method = ""
+
+            timestamp = int(time.time())
+            point = {"timestamp": timestamp, "latency_ms": latency, "status": status}
+            with self._connection_lock:
+                history = list(self._connection_state.get("history", []))
+                history.append(point)
+                history = history[-24:]
+                self._connection_state = {
+                    "ok": bool(overview.get("ok")),
+                    "status": status,
+                    "message": message,
+                    "adapter": overview.get("adapter") or self.adapter,
+                    "adapter_status": overview.get("status", "Unknown"),
+                    "link_speed": overview.get("link_speed", ""),
+                    "ipv4": overview.get("ipv4", ""),
+                    "gateway": overview.get("gateway", ""),
+                    "mac_address": overview.get("mac_address", ""),
+                    "dns": overview.get("dns", ""),
+                    "dns_profile": overview.get("dns_profile") or identify_dns_profile(overview.get("dns", "")),
+                    "latency_ms": latency,
+                    "probe_host": "1.1.1.1",
+                    "probe_method": probe_method,
+                    "updated_at": timestamp,
+                    "history": history,
+                }
+            self._connection_stop.wait(6.0)
 
     def minimize_window(self):
         """Minimize to the Windows taskbar."""
@@ -1893,8 +2316,14 @@ class Api:
         return {"adapter": self.adapter, "games": games_meta, "version": APP_VERSION}
 
     def game_art(self, key):
-        """Return one already-bundled game image on demand."""
-        return self.game_arts.get(str(key), "")
+        """Load a single bundled hero only when the user requests that game."""
+        game_key = str(key)
+        if game_key not in GAME_DNS:
+            return ""
+        with self._game_art_lock:
+            if game_key not in self.game_arts:
+                self.game_arts[game_key] = get_game_art_uri(game_key)
+            return self.game_arts.get(game_key, "")
 
     def network_overview(self):
         """Return read-only adapter, IPv4, gateway, DNS and link information from Windows."""
@@ -1932,6 +2361,7 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             data = json.loads(result.stdout.strip())
             if data.get("ok"):
                 self.adapter = data.get("adapter") or self.adapter
+                data["dns_profile"] = identify_dns_profile(data.get("dns", ""))
             return data
         except Exception as exc:
             logging.exception("Network overview failed")
@@ -2348,6 +2778,7 @@ try {{
             logging.error("Could not apply secondary DNS to adapter %s", self.adapter)
             return {"ok": False, "msg": "DNS اصلی تنظیم شد اما DNS دوم اعمال نشد"}
         run_hidden(["ipconfig", "/flushdns"])
+        self._connection_refresh_requested.set()
         return {"ok": True, "msg": f"متصل شد به {name}"}
 
     def reset_dns(self):
@@ -2357,6 +2788,7 @@ try {{
         if r1.returncode != 0:
             return {"ok": False, "msg": "خطا در بازنشانی DNS"}
         run_hidden(["ipconfig", "/flushdns"])
+        self._connection_refresh_requested.set()
         return {"ok": True, "msg": "تنظیمات DNS بازنشانی شد"}
 
 
@@ -2508,6 +2940,7 @@ def main():
     try:
         webview.start(debug=False)
     finally:
+        api._connection_stop.set()
         if api.tray_icon:
             try:
                 api.tray_icon.stop()
