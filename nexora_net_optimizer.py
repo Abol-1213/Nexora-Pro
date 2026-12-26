@@ -753,9 +753,8 @@ def _serve_dns_named_pipe_once(pipe_handle, parent_pid: int) -> bool:
             logging.exception("Could not reset the DNS named pipe after a request")
 
 
-def run_privileged_dns_worker(parent_pid: int, request_directory: str, allowed_user_sid: str) -> int:
+def run_privileged_dns_worker(parent_pid: int, allowed_user_sid: str) -> int:
     """Serve DNS actions through a PID-authenticated local pipe; never host WebView2 here."""
-    global DNS_REQUEST_DIR
     if sys.platform != "win32" or not is_admin():
         return 2
     try:
@@ -765,26 +764,10 @@ def run_privileged_dns_worker(parent_pid: int, request_directory: str, allowed_u
     if parent_pid <= 0 or parent_pid == os.getpid():
         return 2
 
-    requested_directory = Path(request_directory).expanduser()
-    if not requested_directory.is_absolute():
-        return 2
-    request_dir = requested_directory.resolve()
-    DNS_REQUEST_DIR = request_dir
-    ready_path = _dns_worker_ready_path(parent_pid)
-    if not ready_path:
-        return 2
-
     pipe_handle = None
     descriptor = None
     try:
-        request_dir.mkdir(parents=True, exist_ok=True)
         pipe_handle, descriptor = _create_dns_named_pipe(parent_pid, allowed_user_sid)
-        ready_path.write_text(json.dumps({
-            "pid": os.getpid(),
-            "parent_pid": parent_pid,
-            "started_at": time.time(),
-            "transport": "named-pipe",
-        }), encoding="utf-8")
         logging.info("PID-authenticated elevated DNS pipe started for UI process %s", parent_pid)
 
         while _parent_process_is_alive(parent_pid):
@@ -806,10 +789,6 @@ def run_privileged_dns_worker(parent_pid: int, request_directory: str, allowed_u
                 ctypes.windll.kernel32.LocalFree(descriptor)
             except Exception:
                 logging.exception("Could not release the DNS pipe security descriptor")
-        try:
-            ready_path.unlink(missing_ok=True)
-        except OSError:
-            logging.warning("Could not remove DNS worker readiness marker")
 
 
 def _dns_pipe_exchange(request: dict, timeout_ms: int = 45000) -> dict:
@@ -857,13 +836,9 @@ def start_privileged_dns_worker() -> bool:
         return True
 
     parent_pid = os.getpid()
-    ready_path = _dns_worker_ready_path(parent_pid)
     try:
-        Path(DNS_REQUEST_DIR).mkdir(parents=True, exist_ok=True)
-        if ready_path:
-            ready_path.unlink(missing_ok=True)
         user_sid = _current_user_sid_string()
-        arguments = ["--dns-worker", str(parent_pid), str(DNS_REQUEST_DIR), user_sid]
+        arguments = ["--dns-worker", str(parent_pid), user_sid]
         if not getattr(sys, "frozen", False):
             arguments.insert(0, os.path.abspath(__file__))
         parameters = subprocess.list2cmdline(arguments)
@@ -3585,13 +3560,7 @@ try {{
             return {"ok": False, "msg": "ابزارهای مدیریتی DNS فقط در ویندوز در دسترس هستند"}
         if _DNS_WORKER_START_ERROR:
             return {"ok": False, "msg": _DNS_WORKER_START_ERROR}
-        ready_path = _dns_worker_ready_path(os.getpid())
-        deadline = time.monotonic() + 45.0
-        while ready_path and not ready_path.is_file() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        if not ready_path or not ready_path.is_file():
-            return {"ok": False, "msg": "ابزار مدیریتی DNS هنوز آماده نشده است؛ تأیید پنجره ویندوز را بررسی کنید"}
-        return _dns_pipe_exchange(request)
+        return _dns_pipe_exchange(request, timeout_ms=45000)
 
     def get_privileged_dns_result(self, request_id):
         """Poll the short-lived result written by the elevated DNS helper."""
@@ -3788,8 +3757,8 @@ def start_system_tray(api):
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--apply-dns-request":
         raise SystemExit(apply_privileged_dns_request(sys.argv[2]))
-    if len(sys.argv) >= 5 and sys.argv[1] == "--dns-worker":
-        raise SystemExit(run_privileged_dns_worker(sys.argv[2], sys.argv[3], sys.argv[4]))
+    if len(sys.argv) >= 4 and sys.argv[1] == "--dns-worker":
+        raise SystemExit(run_privileged_dns_worker(sys.argv[2], sys.argv[3]))
 
     title = "Nexora Pro"
     if not acquire_single_instance(title):
