@@ -1937,7 +1937,7 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             return {"ok": False, "msg": "مخزن هنوز نسخه منتشرشده ندارد یا سرویس GitHub در دسترس نیست"}
         except Exception as exc:
             logging.exception("Update check failed")
-            return {"ok": False, "msg": f"بررسی نسخه ناموفق بود: {exc}"}
+            return {"ok": False, "msg": f"بررسی نسخه ناموفق بود ({type(exc).__name__}): {exc}"}
 
     def download_update(self):
         with UPDATE_LOCK:
