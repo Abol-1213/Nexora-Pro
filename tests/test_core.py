@@ -555,6 +555,37 @@ class CoreTests(unittest.TestCase):
         api.window.destroy.assert_not_called()
         api.tray_icon.stop.assert_called_once()
 
+    def test_tray_exit_can_retry_if_windows_does_not_accept_the_first_close_message(self):
+        api = object.__new__(app.Api)
+        api.window = MagicMock()
+        api.tray_icon = MagicMock()
+        api._allow_exit = False
+        api._connection_stop = threading.Event()
+        api._connection_refresh_requested = threading.Event()
+        api._post_native_window_close = MagicMock(side_effect=[False, True])
+        with patch.object(app.sys, "platform", "win32"):
+            self.assertFalse(api.exit_application())
+            self.assertFalse(api._allow_exit)
+            self.assertFalse(api._connection_stop.is_set())
+            api.tray_icon.stop.assert_not_called()
+            self.assertTrue(api.exit_application())
+        self.assertTrue(api._connection_stop.is_set())
+        api.tray_icon.stop.assert_called_once()
+        self.assertEqual(api._post_native_window_close.call_count, 2)
+
+    def test_release_single_instance_closes_the_mutex_handle(self):
+        kernel32 = types.SimpleNamespace(CloseHandle=MagicMock(return_value=1))
+        previous_handle = app._SINGLE_INSTANCE_HANDLE
+        try:
+            app._SINGLE_INSTANCE_HANDLE = 9876
+            with patch.object(app.sys, "platform", "win32"), \
+                 patch.object(app.ctypes, "windll", types.SimpleNamespace(kernel32=kernel32), create=True):
+                self.assertTrue(app.release_single_instance())
+            kernel32.CloseHandle.assert_called_once_with(9876)
+            self.assertIsNone(app._SINGLE_INSTANCE_HANDLE)
+        finally:
+            app._SINGLE_INSTANCE_HANDLE = previous_handle
+
     def test_native_close_helper_posts_wm_close_to_the_native_window(self):
         user32 = types.SimpleNamespace(
             FindWindowW=MagicMock(return_value=4321),
