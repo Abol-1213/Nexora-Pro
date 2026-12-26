@@ -420,7 +420,11 @@ class CoreTests(unittest.TestCase):
         self.assertIn('"probe_host": probe_host', source)
         self.assertIn('self._probe_external_connection(overview.get("dns", ""))', source)
         self.assertIn('history = [] if previous_host != probe_host', source)
-        self.assertIn("threading.Thread(target=self._connection_monitor_loop", inspect.getsource(app.Api.__init__))
+        init_source = inspect.getsource(app.Api.__init__)
+        background_source = inspect.getsource(app.Api.start_background_services)
+        self.assertNotIn("threading.Thread", init_source)
+        self.assertIn("threading.Thread(target=self._connection_monitor_loop", background_source)
+        self.assertIn("_background_started", init_source)
 
     def test_large_game_art_is_loaded_only_when_requested(self):
         source = inspect.getsource(app.Api.__init__)
@@ -488,8 +492,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.7', html)
-        self.assertIn('id="aboutVersion">1.2.7', html)
+        self.assertIn('id="currentVersion">1.2.8', html)
+        self.assertIn('id="aboutVersion">1.2.8', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
