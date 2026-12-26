@@ -56,7 +56,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
