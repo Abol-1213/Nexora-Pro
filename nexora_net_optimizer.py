@@ -3541,25 +3541,29 @@ HTML_UI = r"""<!DOCTYPE html>
   async function startInternetOptimization() {
     const button = document.getElementById("internetOptimizerStartBtn");
     if (button.disabled) return;
+    const hero = document.querySelector(".optimizer-hero");
+    if (hero) hero.classList.add("optimizing");
     button.disabled = true;
     document.getElementById("internetOptimizerProgressPanel").classList.add("active");
     document.getElementById("internetOptimizerProgressFill").style.width = "1%";
     optimizerSetText("internetOptimizerProgressValue", "1%");
     optimizerSetText("internetOptimizerPhase", "در حال آماده‌سازی");
-    optimizerSetText("internetOptimizerProgressMessage", "در حال شروع سنجش Gateway، اینترنت و DNS…");
+    optimizerSetText("internetOptimizerProgressMessage", "در حال سنجش مسیر و آماده‌سازی تنظیمات خودکار");
     try {
       const response = await window.pywebview.api.start_internet_optimization();
       if (!response || !response.ok) {
         button.disabled = false;
-        notify((response && response.msg) || "شروع تحلیل شبکه ناموفق بود", true);
+        if (hero) hero.classList.remove("optimizing");
+        notify(optimizerCleanText((response && response.msg) || "شروع بهینه‌سازی ناموفق بود"), true);
         return;
       }
       if (internetOptimizerPollTimer) clearInterval(internetOptimizerPollTimer);
-      internetOptimizerPollTimer = setInterval(pollInternetOptimization, 650);
+      internetOptimizerPollTimer = setInterval(pollInternetOptimization, 500);
       await pollInternetOptimization();
     } catch (error) {
       button.disabled = false;
-      notify("ارتباط با موتور تحلیل اینترنت برقرار نشد", true);
+      if (hero) hero.classList.remove("optimizing");
+      notify("ارتباط با موتور بهینه‌سازی اینترنت برقرار نشد", true);
     }
   }
 
@@ -3570,25 +3574,6 @@ HTML_UI = r"""<!DOCTYPE html>
       else notify("درخواست توقف تحلیل ثبت شد");
     } catch (error) {
       notify("ارسال درخواست توقف تحلیل ناموفق بود", true);
-    }
-  }
-
-  async function applyInternetDnsRecommendation(profileId, profileName) {
-    const accepted = window.confirm(
-      "DNS کارت شبکه با " + profileName + " جایگزین می‌شود.\n" +
-      "این تغییر روی DNS فعلی و احتمالاً سرویس‌های نام دامنهٔ شبکه اثر دارد، اما تضمینی برای کاهش پینگ سرور بازی نیست. ادامه می‌دهید؟"
-    );
-    if (!accepted) return;
-    try {
-      const result = await window.pywebview.api.apply_internet_dns_recommendation(profileId);
-      if (!result || !result.ok) {
-        notify((result && result.msg) || "اعمال DNS پیشنهادی ناموفق بود", true);
-        return;
-      }
-      notify(result.msg || "DNS پیشنهادی اعمال شد؛ در حال سنجش دوباره…");
-      await startInternetOptimization();
-    } catch (error) {
-      notify("اعمال DNS پیشنهادی انجام نشد", true);
     }
   }
 
@@ -4334,6 +4319,10 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             )
             result["optimization_failed_count"] = sum(
                 1 for item in actions if item.get("status") == "failed"
+            )
+            result["dns_backup_available"] = any(
+                item.get("id") == "dns" and item.get("status") == "applied"
+                for item in actions
             )
             result["initial_findings"] = initial.get("findings") or []
             result.pop("recommendations", None)
