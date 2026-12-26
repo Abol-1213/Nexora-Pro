@@ -812,7 +812,7 @@ def run_privileged_dns_worker(parent_pid: int, request_directory: str, allowed_u
             logging.warning("Could not remove DNS worker readiness marker")
 
 
-def _dns_pipe_exchange(request: dict, timeout_ms: int = 15000) -> dict:
+def _dns_pipe_exchange(request: dict, timeout_ms: int = 45000) -> dict:
     """Send one bounded JSON request to the per-session elevated worker and return its reply."""
     parent_pid = os.getpid()
     pipe_name = _dns_pipe_name(parent_pid)
