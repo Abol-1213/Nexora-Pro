@@ -3583,13 +3583,14 @@ try {{
         """Use the startup-authorized, PID-authenticated worker without prompting again."""
         if sys.platform != "win32":
             return {"ok": False, "msg": "ابزارهای مدیریتی DNS فقط در ویندوز در دسترس هستند"}
+        if _DNS_WORKER_START_ERROR:
+            return {"ok": False, "msg": _DNS_WORKER_START_ERROR}
         ready_path = _dns_worker_ready_path(os.getpid())
         deadline = time.monotonic() + 45.0
         while ready_path and not ready_path.is_file() and time.monotonic() < deadline:
             time.sleep(0.1)
         if not ready_path or not ready_path.is_file():
-            message = _DNS_WORKER_START_ERROR or "دسترسی مدیر هنگام شروع برنامه تأیید نشد؛ برنامه را ببندید و دوباره با تأیید پنجره ویندوز اجرا کنید"
-            return {"ok": False, "msg": message}
+            return {"ok": False, "msg": "ابزار مدیریتی DNS هنوز آماده نشده است؛ تأیید پنجره ویندوز را بررسی کنید"}
         return _dns_pipe_exchange(request)
 
     def get_privileged_dns_result(self, request_id):
