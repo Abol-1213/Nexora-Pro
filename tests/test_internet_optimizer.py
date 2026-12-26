@@ -195,6 +195,10 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
             "192.168.1.1": {"server": "192.168.1.1", "ok": False, "latency_ms": None, "rcode": None},
             "1.1.1.1": {"server": "1.1.1.1", "ok": True, "latency_ms": 12, "rcode": 0},
             "1.0.0.1": {"server": "1.0.0.1", "ok": False, "latency_ms": None, "rcode": None},
+            "8.8.8.8": {"server": "8.8.8.8", "ok": False, "latency_ms": None, "rcode": None},
+            "8.8.4.4": {"server": "8.8.4.4", "ok": False, "latency_ms": None, "rcode": None},
+            "9.9.9.9": {"server": "9.9.9.9", "ok": False, "latency_ms": None, "rcode": None},
+            "149.112.112.112": {"server": "149.112.112.112", "ok": False, "latency_ms": None, "rcode": None},
         }
         optimizer = self._build_optimizer(dns_map=dns_map)
         result = optimizer.diagnose({
