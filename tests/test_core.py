@@ -492,8 +492,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.8', html)
-        self.assertIn('id="aboutVersion">1.2.8', html)
+        self.assertIn('id="currentVersion">1.2.9', html)
+        self.assertIn('id="aboutVersion">1.2.9', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
@@ -528,6 +528,8 @@ class CoreTests(unittest.TestCase):
         api.window = MagicMock()
         api.tray_icon = MagicMock()
         api._allow_exit = False
+        api._connection_stop = threading.Event()
+        api._connection_refresh_requested = threading.Event()
         api.close_window()
         api.window.hide.assert_called_once()
         api.window.destroy.assert_not_called()
@@ -535,6 +537,62 @@ class CoreTests(unittest.TestCase):
         api.tray_icon.stop.assert_called_once()
         api.window.destroy.assert_called_once()
         self.assertTrue(api._allow_exit)
+        self.assertTrue(api._connection_stop.is_set())
+
+    def test_tray_exit_posts_native_close_without_cross_thread_webview_destroy(self):
+        api = object.__new__(app.Api)
+        api.window = MagicMock()
+        api.tray_icon = MagicMock()
+        api._allow_exit = False
+        api._connection_stop = threading.Event()
+        api._connection_refresh_requested = threading.Event()
+        api._post_native_window_close = MagicMock(return_value=True)
+        with patch.object(app.sys, "platform", "win32"):
+            self.assertTrue(api.exit_application())
+        self.assertTrue(api._allow_exit)
+        self.assertTrue(api._connection_stop.is_set())
+        api._post_native_window_close.assert_called_once()
+        api.window.destroy.assert_not_called()
+        api.tray_icon.stop.assert_called_once()
+
+    def test_native_close_helper_posts_wm_close_to_the_native_window(self):
+        user32 = types.SimpleNamespace(
+            FindWindowW=MagicMock(return_value=4321),
+            PostMessageW=MagicMock(return_value=1),
+        )
+        api = object.__new__(app.Api)
+        api.window = MagicMock()
+        api._native_window_handle = 4321
+        with patch.object(app.sys, "platform", "win32"), \
+             patch.object(app.ctypes, "windll", types.SimpleNamespace(user32=user32), create=True):
+            self.assertTrue(api._post_native_window_close())
+        user32.PostMessageW.assert_called_once_with(4321, 0x0010, 0, 0)
+        api.window.destroy.assert_not_called()
+
+    def test_shutdown_stops_background_workers_and_is_idempotent(self):
+        api = object.__new__(app.Api)
+        api._shutdown_lock = threading.Lock()
+        api._shutdown_started = False
+        api._allow_exit = False
+        api._connection_stop = threading.Event()
+        api._connection_refresh_requested = threading.Event()
+        api.tray_icon = MagicMock()
+        api._tray_thread = None
+        api._background_threads = []
+        worker = threading.Thread(target=lambda: api._connection_stop.wait(3), daemon=True)
+        api._background_threads.append(worker)
+        worker.start()
+        self.assertTrue(api.shutdown())
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(api._connection_stop.is_set())
+        self.assertFalse(api.shutdown())
+        api.tray_icon.stop.assert_called_once()
+
+    def test_main_always_runs_shutdown_and_releases_the_single_instance_mutex(self):
+        main_source = inspect.getsource(app.main)
+        self.assertIn("api.shutdown()", main_source)
+        self.assertIn("release_single_instance()", main_source)
+        self.assertIn("window.events.shown += on_window_shown", main_source)
 
     def test_native_close_is_routed_to_tray_unless_explicit_exit(self):
         api = object.__new__(app.Api)
@@ -551,6 +609,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("نمایش NEXORA PRO", tray_source)
         self.assertIn("خروج کامل", tray_source)
         self.assertIn("icon.run", tray_source)
+        self.assertIn("api._tray_thread = tray_thread", tray_source)
 
     def test_ping_parser_supports_english_and_german_windows_locales(self):
         english = """
