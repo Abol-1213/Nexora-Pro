@@ -877,7 +877,7 @@ def _execute_dns_action(request: dict) -> dict:
     try:
         action = str(request.get("action", "")).strip().lower()
         adapter = str(request.get("adapter", "")).strip()
-        if action not in ("connect", "reset", "flush", "optimize"):
+        if action not in ("connect", "reset", "flush", "optimize", "restore_optimizer_dns"):
             return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
 
         if action == "flush":
@@ -915,12 +915,16 @@ if ($category -and [string]$category.NetworkCategory -eq 'DomainAuthenticated') 
 """
             try:
                 check = run_hidden(["powershell", "-NoProfile", "-NonInteractive", "-Command", check_script], timeout=8)
-                if check.returncode == 0 and check.stdout.strip():
-                    state = json.loads(check.stdout.strip())
-                    if state.get("domain"):
-                        return {"ok": False, "msg": "این اتصال اکنون به دامنه سازمانی متصل است؛ برای حفظ دسترسی سازمانی DNS بازگردانی نشد"}
-            except Exception:
+                if check.returncode != 0 or not check.stdout.strip():
+                    raise RuntimeError("وضعیت شبکه قابل تأیید نیست")
+                state = json.loads(check.stdout.strip())
+                if not isinstance(state, dict) or "domain" not in state:
+                    raise ValueError("خروجی وضعیت شبکه معتبر نیست")
+                if state.get("domain"):
+                    return {"ok": False, "msg": "این اتصال اکنون به دامنه سازمانی متصل است؛ برای حفظ دسترسی سازمانی DNS بازگردانی نشد"}
+            except Exception as exc:
                 logging.exception("Could not validate the current network category before DNS restore")
+                return {"ok": False, "msg": "وضعیت شبکه تأیید نشد؛ برای جلوگیری از قطع دسترسی DNS تغییر نکرد"}
 
             servers = []
             for value in (saved.get("servers") or []):
@@ -1004,9 +1008,20 @@ $category = Get-NetConnectionProfile -InterfaceAlias $name -ErrorAction Silently
                             backup = {"adapters": {}}
                         adapter_backups = backup.setdefault("adapters", {})
                         if adapter not in adapter_backups:
+                            raw_servers = dns_state.get("servers") or []
+                            if isinstance(raw_servers, str):
+                                raw_servers = [raw_servers]
+                            saved_servers = []
+                            for value in raw_servers:
+                                try:
+                                    parsed = ipaddress.ip_address(str(value).strip())
+                                    if parsed.version == 4:
+                                        saved_servers.append(str(parsed))
+                                except ValueError:
+                                    continue
                             adapter_backups[adapter] = {
                                 "dhcp": str(dns_state.get("dhcp") or "Enabled"),
-                                "servers": [str(value) for value in (dns_state.get("servers") or [])],
+                                "servers": saved_servers,
                                 "saved_at": int(time.time()),
                             }
                             temporary_backup = backup_path.with_suffix(".tmp")
@@ -4263,15 +4278,13 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
                     "status": "skipped",
                     "detail": "DNS مشکل داشت، اما هیچ جفت DNS جایگزین با پاسخ معتبر تأیید نشد؛ تنظیمات فعلی تغییر نکرد",
                 })
-            if self._internet_optimizer_cancel.is_set():
-                with self._internet_optimizer_lock:
-                    self._internet_optimizer_state.update({
-                        "running": False, "progress": 100, "phase": "cancelled",
-                        "message": "درخواست توقف ثبت شد", "result": None, "error": "",
-                        "updated_at": int(time.time()),
-                    })
-                return
-
+            elif not dns_issue:
+                actions.append({
+                    "id": "dns",
+                    "title": "DNS فعلی شبکه",
+                    "status": "unchanged",
+                    "detail": "پاسخ DNS فعلی مناسب است؛ تنظیمات بدون تغییر حفظ شد",
+                })
             self._update_internet_optimizer_progress({
                 "phase": "verifying", "progress": 63,
                 "message": "در حال سنجش دوباره اتصال پس از اعمال تنظیمات",
@@ -4404,33 +4417,6 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
         if restored.get("ok"):
             self._connection_refresh_requested.set()
         return restored
-
-    def apply_internet_dns_recommendation(self, profile_id: str):
-        """Apply only a DNS pair measured and recommended by the most recent completed scan."""
-        if sys.platform != "win32":
-            return {"ok": False, "msg": "تغییر DNS فقط در ویندوز در دسترس است"}
-        with self._internet_optimizer_lock:
-            if self._internet_optimizer_state.get("running"):
-                return {"ok": False, "msg": "تا پایان تحلیل، امکان تغییر DNS وجود ندارد"}
-            result = self._internet_optimizer_state.get("result") or {}
-            recommendation = result.get("dns_recommendation") or {}
-        profile = DNS_PROFILES.get(str(profile_id or ""))
-        if not profile or recommendation.get("profile_id") != profile["id"]:
-            return {"ok": False, "msg": "پیشنهاد DNS معتبر یا مربوط به آخرین تحلیل نیست"}
-        measured_at = int(result.get("measured_at") or 0)
-        if not measured_at or time.time() - measured_at > 900:
-            return {"ok": False, "msg": "نتیجه تحلیل قدیمی است؛ ابتدا دوباره شبکه را بررسی کنید"}
-        if not is_admin() and _DNS_WORKER_START_ERROR:
-            return {"ok": False, "msg": _DNS_WORKER_START_ERROR}
-        applied = self.connect_dns(profile["name"], profile["primary"], profile["secondary"])
-        if applied.get("ok"):
-            self._connection_refresh_requested.set()
-            logging.info(
-                "Applied user-approved DNS recommendation %s after measured latency of %.1fms",
-                profile["id"], float(recommendation.get("measured_primary_ms") or 0),
-            )
-        return applied
-
 
     @staticmethod
     def _is_certificate_verification_error(exc):
