@@ -19,7 +19,7 @@ pip install -r requirements.txt
 python nexora_net_optimizer.py
 ```
 
-Run as Administrator only when you need to change Windows DNS settings.
+Run the app normally. Windows requests administrator approval automatically only when you apply or reset DNS settings; you do not need to launch the whole app as administrator.
 
 ## SMTP / OTP setup
 
