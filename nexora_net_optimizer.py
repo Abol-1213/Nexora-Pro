@@ -60,7 +60,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.8"
+APP_VERSION = "1.2.9"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -2306,6 +2306,11 @@ class Api:
         }
         self._background_start_lock = threading.Lock()
         self._background_started = False
+        self._background_threads = []
+        self._tray_thread = None
+        self._native_window_handle = None
+        self._shutdown_lock = threading.Lock()
+        self._shutdown_started = False
         logging.info("Application API and startup assets initialized in %.2fs", time.perf_counter() - APP_START_TIME)
 
     def start_background_services(self):
@@ -2314,8 +2319,13 @@ class Api:
             if self._background_started:
                 return False
             self._background_started = True
-        threading.Thread(target=self._detect_adapter, name="NexoraAdapterDetect", daemon=True).start()
-        threading.Thread(target=self._connection_monitor_loop, name="NexoraConnectionMonitor", daemon=True).start()
+        workers = (
+            threading.Thread(target=self._detect_adapter, name="NexoraAdapterDetect", daemon=True),
+            threading.Thread(target=self._connection_monitor_loop, name="NexoraConnectionMonitor", daemon=True),
+        )
+        self._background_threads.extend(workers)
+        for worker in workers:
+            worker.start()
         logging.info("Background network services started after window display")
         return True
 
@@ -2440,6 +2450,83 @@ class Api:
                 }
             self._connection_stop.wait(6.0)
 
+    def capture_native_window_handle(self, title="Nexora Pro"):
+        """Cache the native top-level HWND so tray commands can close it on the UI thread."""
+        if sys.platform != "win32":
+            return False
+        try:
+            user32 = ctypes.windll.user32
+            user32.FindWindowW.restype = ctypes.c_void_p
+            user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+            handle = user32.FindWindowW(None, title)
+            if handle:
+                self._native_window_handle = handle
+                logging.info("Captured Nexora native window handle")
+                return True
+        except Exception:
+            logging.exception("Could not capture the Nexora native window handle")
+        return False
+
+    def _post_native_window_close(self):
+        """Post WM_CLOSE; the WebView2 window then closes on its owning UI thread."""
+        if sys.platform != "win32":
+            if self.window:
+                self.window.destroy()
+                return True
+            return False
+        try:
+            user32 = ctypes.windll.user32
+            user32.FindWindowW.restype = ctypes.c_void_p
+            user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+            user32.PostMessageW.restype = ctypes.c_bool
+            user32.PostMessageW.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t,
+            ]
+            handle = self._native_window_handle or user32.FindWindowW(None, "Nexora Pro")
+            if not handle:
+                logging.error("Tray Exit could not find the native Nexora window to close")
+                return False
+            posted = bool(user32.PostMessageW(handle, 0x0010, 0, 0))  # WM_CLOSE
+            if posted:
+                logging.info("Posted WM_CLOSE to the Nexora UI thread")
+            else:
+                logging.error("PostMessageW(WM_CLOSE) failed for the Nexora window")
+            return posted
+        except Exception:
+            logging.exception("Could not post WM_CLOSE to the Nexora UI thread")
+            return False
+
+    def shutdown(self):
+        """Idempotently stop background workers and release tray resources after the UI loop exits."""
+        with self._shutdown_lock:
+            if self._shutdown_started:
+                return False
+            self._shutdown_started = True
+
+        self._allow_exit = True
+        self._connection_stop.set()
+        self._connection_refresh_requested.set()
+
+        if self.tray_icon:
+            try:
+                self.tray_icon.stop()
+            except Exception:
+                logging.exception("Could not stop the system tray icon during shutdown")
+
+        current = threading.current_thread()
+        workers = list(self._background_threads)
+        if self._tray_thread:
+            workers.append(self._tray_thread)
+        for worker in workers:
+            if worker is current or not worker.is_alive():
+                continue
+            worker.join(timeout=0.75)
+            if worker.is_alive():
+                logging.warning("Worker %s did not stop before the shutdown timeout", worker.name)
+
+        logging.info("Nexora shutdown completed; background workers were signalled to stop")
+        return True
+
     def minimize_window(self):
         """Minimize to the Windows taskbar."""
         if self.window:
@@ -2482,16 +2569,18 @@ class Api:
         return False
 
     def exit_application(self):
-        """Terminate completely when the user chooses Exit from the tray menu."""
+        """Request full shutdown without calling WebView2 from the tray worker thread."""
+        if self._allow_exit:
+            return True
         self._allow_exit = True
+        self._connection_stop.set()
+        self._connection_refresh_requested.set()
         if self.tray_icon:
             try:
                 self.tray_icon.stop()
             except Exception:
                 logging.exception("Could not stop the system tray icon")
-        if self.window:
-            self.window.destroy()
-        return True
+        return self._post_native_window_close()
 
     def game_art_fallback(self, key):
         fallbacks = {
@@ -3117,6 +3206,22 @@ def acquire_single_instance(title: str) -> bool:
     return True
 
 
+def release_single_instance():
+    """Close the process-wide mutex handle so a clean shutdown releases the single-instance lock."""
+    global _SINGLE_INSTANCE_HANDLE
+    handle = _SINGLE_INSTANCE_HANDLE
+    _SINGLE_INSTANCE_HANDLE = None
+    if not handle or sys.platform != "win32":
+        return False
+    try:
+        ctypes.windll.kernel32.CloseHandle(handle)
+        logging.info("Released the Nexora single-instance mutex")
+        return True
+    except Exception:
+        logging.exception("Could not release the Nexora single-instance mutex")
+        return False
+
+
 def build_startup_html(api):
     """Inline first-screen assets and the installed version before WebView's JS bridge starts."""
     html = HTML_UI
@@ -3166,11 +3271,14 @@ def start_system_tray(api):
         )
         icon = pystray.Icon("NexoraPro", tray_image, "NEXORA PRO", menu=menu)
         api.tray_icon = icon
-        threading.Thread(
+        tray_thread = threading.Thread(
             target=icon.run,
             name="NexoraSystemTray",
             daemon=True,
-        ).start()
+        )
+        api._tray_thread = tray_thread
+        tray_thread.start()
+        logging.info("System tray worker started")
         return icon
     except Exception:
         logging.exception("Could not initialize the Windows system tray icon")
@@ -3184,31 +3292,35 @@ def main():
     title = "Nexora Pro"
     if not acquire_single_instance(title):
         return
-    init_db()
-    api = Api()
-    window = webview.create_window(title, html=build_startup_html(api), js_api=api, width=1360, height=900, min_size=(1080, 740), resizable=True, frameless=True, easy_drag=False)
-    api.window = window
 
-    def on_window_shown():
-        apply_windows_icon(title)
-        api.start_background_services()
-        if api.tray_icon is None:
-            start_system_tray(api)
-        logging.info("Main window became visible after %.2fs", time.perf_counter() - APP_START_TIME)
-
-    window.events.shown += on_window_shown
-    window.events.closing += api.handle_window_closing
-    window.events.maximized += lambda: setattr(api, "_is_maximized", True)
-    window.events.restored += lambda: setattr(api, "_is_maximized", False)
+    api = None
     try:
+        init_db()
+        api = Api()
+        window = webview.create_window(
+            title, html=build_startup_html(api), js_api=api,
+            width=1360, height=900, min_size=(1080, 740),
+            resizable=True, frameless=True, easy_drag=False,
+        )
+        api.window = window
+
+        def on_window_shown():
+            apply_windows_icon(title)
+            api.capture_native_window_handle(title)
+            api.start_background_services()
+            if api.tray_icon is None:
+                start_system_tray(api)
+            logging.info("Main window became visible after %.2fs", time.perf_counter() - APP_START_TIME)
+
+        window.events.shown += on_window_shown
+        window.events.closing += api.handle_window_closing
+        window.events.maximized += lambda: setattr(api, "_is_maximized", True)
+        window.events.restored += lambda: setattr(api, "_is_maximized", False)
         webview.start(debug=False)
     finally:
-        api._connection_stop.set()
-        if api.tray_icon:
-            try:
-                api.tray_icon.stop()
-            except Exception:
-                logging.exception("Could not stop system tray during shutdown")
+        if api is not None:
+            api.shutdown()
+        release_single_instance()
 
 
 if __name__ == "__main__":
