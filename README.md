@@ -19,7 +19,7 @@ pip install -r requirements.txt
 python nexora_net_optimizer.py
 ```
 
-On Windows, the app requests administrator approval once at startup for a small, separate DNS worker. The PyWebView / WebView2 interface remains unelevated, so browser rendering and normal UI tasks keep running with standard user privileges. DNS changes and cache flushing are queued to the already-authorized worker, without another UAC prompt for each action. If startup approval is cancelled, the dashboard still opens, but administrative DNS tools report that authorization is unavailable. The worker exits automatically when the app process exits.
+On Windows, the app requests administrator approval once at startup for a small, separate DNS worker. The PyWebView / WebView2 interface remains unelevated, so browser rendering and normal UI tasks keep running with standard user privileges. DNS changes and cache flushing are sent over a local Windows named pipe to the already-authorized worker, without another UAC prompt for each action. The pipe is restricted to the original Windows account, rejects remote clients, and verifies the connecting process ID before accepting a request. If startup approval is cancelled, the dashboard still opens, but administrative DNS tools report that authorization is unavailable. The worker exits automatically when the app process exits.
 
 ## SMTP / OTP setup
 
@@ -31,7 +31,7 @@ Port 465 uses implicit SSL; port 587 uses STARTTLS. Actual delivery depends on v
 
 Download `NexoraPro-Setup.exe` from the GitHub Actions artifact or a GitHub Release and run it. The installer provides a welcome page, installation-folder selection, Start Menu shortcut, optional desktop shortcut, and a finish page with an optional launch action. It installs per-user under `%LOCALAPPDATA%\\Programs\\Nexora Pro` and does not require administrator rights to install.
 
-The app requests Windows UAC approval at startup for its dedicated DNS worker; the main window and WebView2 process remain unelevated. After approval, DNS changes and cache cleanup are sent to that worker, so individual DNS tools do not prompt again. The worker monitors the main process and exits when the app exits. Closing the main window with its X button or Alt+F4 hides it to the notification area; choose **Exit** from the Nexora tray menu to quit completely. Exit posts a native Windows close message to the WebView2 window, then stops the tray and network workers and releases the single-instance lock.
+The app requests Windows UAC approval at startup for its dedicated DNS worker; the main window and WebView2 process remain unelevated. After approval, DNS changes and cache cleanup are sent to that worker over an account-restricted, local-only named pipe; the worker verifies that requests originate from the matching Nexora UI process. Individual DNS tools do not prompt again. The worker monitors the main process and exits when the app exits. Closing the main window with its X button or Alt+F4 hides it to the notification area; choose **Exit** from the Nexora tray menu to quit completely. Exit posts a native Windows close message to the WebView2 window, then stops the tray and network workers and releases the single-instance lock.
 
 ## Online updates
 
