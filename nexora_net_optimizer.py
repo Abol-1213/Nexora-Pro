@@ -607,8 +607,8 @@ def _current_user_sid_string() -> str:
         kernel32.CloseHandle(token)
 
 
-def _create_dns_named_pipe(parent_pid: int):
-    """Create a message pipe ACL'd to this account and authenticate the caller PID."""
+def _create_dns_named_pipe(parent_pid: int, allowed_user_sid: str):
+    """Create a message pipe ACL'd to the original UI account and authenticate its PID."""
     class SecurityAttributes(ctypes.Structure):
         _fields_ = [
             ("nLength", ctypes.c_ulong),
@@ -625,10 +625,11 @@ def _create_dns_named_pipe(parent_pid: int):
         ctypes.c_wchar_p, ctypes.c_ulong,
         ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_ulong),
     ]
-    # Grant access only to SYSTEM, local Administrators, and this account.
-    # GetNamedPipeClientProcessId below is still the authoritative per-request identity check.
-    user_sid = _current_user_sid_string()
-    security_sddl = f"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{user_sid})"
+    # Grant access to SYSTEM, local Administrators, and the unelevated app's account.
+    # The SID is supplied by the UI before UAC, so credential elevation also works for standard users.
+    if not re.fullmatch(r"S-1-(?:[0-9]+-){1,14}[0-9]+", str(allowed_user_sid or "")):
+        raise ValueError("Invalid UI user SID for DNS pipe ACL")
+    security_sddl = f"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{allowed_user_sid})"
     if not convert(security_sddl, 1, ctypes.byref(descriptor), None):
         raise ctypes.WinError(kernel32.GetLastError())
 
@@ -752,7 +753,7 @@ def _serve_dns_named_pipe_once(pipe_handle, parent_pid: int) -> bool:
             logging.exception("Could not reset the DNS named pipe after a request")
 
 
-def run_privileged_dns_worker(parent_pid: int, request_directory: str) -> int:
+def run_privileged_dns_worker(parent_pid: int, request_directory: str, allowed_user_sid: str) -> int:
     """Serve DNS actions through a PID-authenticated local pipe; never host WebView2 here."""
     global DNS_REQUEST_DIR
     if sys.platform != "win32" or not is_admin():
@@ -777,7 +778,7 @@ def run_privileged_dns_worker(parent_pid: int, request_directory: str) -> int:
     descriptor = None
     try:
         request_dir.mkdir(parents=True, exist_ok=True)
-        pipe_handle, descriptor = _create_dns_named_pipe(parent_pid)
+        pipe_handle, descriptor = _create_dns_named_pipe(parent_pid, allowed_user_sid)
         ready_path.write_text(json.dumps({
             "pid": os.getpid(),
             "parent_pid": parent_pid,
@@ -861,7 +862,8 @@ def start_privileged_dns_worker() -> bool:
         Path(DNS_REQUEST_DIR).mkdir(parents=True, exist_ok=True)
         if ready_path:
             ready_path.unlink(missing_ok=True)
-        arguments = ["--dns-worker", str(parent_pid), str(DNS_REQUEST_DIR)]
+        user_sid = _current_user_sid_string()
+        arguments = ["--dns-worker", str(parent_pid), str(DNS_REQUEST_DIR), user_sid]
         if not getattr(sys, "frozen", False):
             arguments.insert(0, os.path.abspath(__file__))
         parameters = subprocess.list2cmdline(arguments)
@@ -3785,8 +3787,8 @@ def start_system_tray(api):
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--apply-dns-request":
         raise SystemExit(apply_privileged_dns_request(sys.argv[2]))
-    if len(sys.argv) >= 4 and sys.argv[1] == "--dns-worker":
-        raise SystemExit(run_privileged_dns_worker(sys.argv[2], sys.argv[3]))
+    if len(sys.argv) >= 5 and sys.argv[1] == "--dns-worker":
+        raise SystemExit(run_privileged_dns_worker(sys.argv[2], sys.argv[3], sys.argv[4]))
 
     title = "Nexora Pro"
     if not acquire_single_instance(title):
