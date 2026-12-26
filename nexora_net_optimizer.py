@@ -56,7 +56,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -254,40 +254,19 @@ def get_logo_data_uri() -> str:
 
 
 def get_game_art_uri(key: str) -> str:
-    # Prefer bundled raster covers; otherwise load real promotional artwork online.
+    """Load artwork only from bundled local assets; never block startup on remote hosts."""
     mapping = {
-        "cs2": ("cs2.jpg", "cs2.webp", "cs2.png"),
-        "valorant": ("valorant.jpg", "valorant.webp", "valorant.png"),
-        "cod": ("cod.jpg", "cod.webp", "cod.png"),
-        "general": ("general.jpg", "general.webp", "general.png", "store.jpg", "store.png"),
+        "cs2": ("cs2.jpg", "cs2.webp", "cs2.png", "cs2.svg"),
+        "valorant": ("valorant.jpg", "valorant.webp", "valorant.png", "valorant.svg"),
+        "cod": ("cod.jpg", "cod.webp", "cod.png", "cod.svg"),
+        "general": ("general.jpg", "general.webp", "general.png", "general.svg"),
     }
-    p = find_asset_path(mapping.get(key, ()))
-    if p:
+    path = find_asset_path(mapping.get(key, ()))
+    if path:
         try:
-            return read_file_data_uri(p)
+            return read_file_data_uri(path)
         except Exception:
-            pass
-
-    remote_art = {
-        "cs2": "https://img.nvidiagrid.net/apps/100884811/ZZ/KEY_ART_01_511b71f8-31e3-49fc-9b92-3d22e51f2ea3.jpg",
-        "valorant": "https://s3.eu-west-3.amazonaws.com/dexertoes-assets-production-7d0f29e6/uploads/2020/04/16172911/tier-list-agentes-valorant.jpg?w=1200",
-        "cod": "https://cdn.cloudflare.steamstatic.com/steam/apps/1938090/header.jpg",
-        "general": "https://store.cloudflare.steamstatic.com/public/shared/images/header/logo_steam.svg",
-    }
-    if key in remote_art:
-        return remote_art[key]
-
-    # Offline fallback if the machine has no network connection.
-    svg_fallbacks = {
-        "cs2": ("cs2.svg",), "valorant": ("valorant.svg",),
-        "cod": ("cod.svg",), "general": ("general.svg",),
-    }
-    fallback = find_asset_path(svg_fallbacks.get(key, ()))
-    if fallback:
-        try:
-            return read_file_data_uri(fallback)
-        except Exception:
-            pass
+            logging.warning("Could not load bundled artwork for %s", key)
     return make_solid_png_uri(40, 46, 62)
 
 def apply_windows_icon(title: str):
@@ -495,7 +474,7 @@ HTML_UI = r"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="UTF-8">
-<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+
 <style>
   :root {
     --bg: #090b10;
@@ -510,7 +489,7 @@ HTML_UI = r"""<!DOCTYPE html>
     --ok: #34d399;
     --err: #f87171;
   }
-  * { box-sizing: border-box; font-family: "Vazirmatn", sans-serif; }
+  * { box-sizing: border-box; font-family: "Segoe UI", Tahoma, Arial, sans-serif; }
   /* 1.0.5 premium dashboard polish */
   body { direction: rtl; background-color:#07080c; }
   .sidebar, .main { direction: rtl; }
@@ -1277,6 +1256,17 @@ HTML_UI = r"""<!DOCTYPE html>
   async function initUI() {
     const st = await window.pywebview.api.state();
     document.getElementById("connText").textContent = st.adapter;
+    let adapterPolls = 0;
+    const adapterTimer = setInterval(async () => {
+      try {
+        const adapterState = await window.pywebview.api.current_adapter();
+        adapterPolls += 1;
+        if (adapterState.ready || adapterPolls >= 12) {
+          document.getElementById("connText").textContent = adapterState.adapter || "Wi-Fi";
+          clearInterval(adapterTimer);
+        }
+      } catch (_) { clearInterval(adapterTimer); }
+    }, 350);
     if (st.logo) { document.getElementById("appLogo").src = st.logo; document.getElementById("aboutLogo").src = st.logo; document.getElementById("titlebarLogo").src = st.logo; }
     document.getElementById("aboutVersion").textContent = st.version || "1.0.5";
     if (st.version) {
@@ -1564,9 +1554,24 @@ HTML_UI = r"""<!DOCTYPE html>
 class Api:
     def __init__(self):
         self.window = None
-        self.adapter = get_adapter()
+        self.adapter = "در حال شناسایی شبکه…"
+        self._adapter_ready = threading.Event()
         self.logo = get_logo_data_uri()
         self.game_arts = {k: get_game_art_uri(k) for k in GAME_DNS}
+        # PowerShell can take seconds; resolve the adapter after the UI is created.
+        threading.Thread(target=self._detect_adapter, name="NexoraAdapterDetect", daemon=True).start()
+
+    def _detect_adapter(self):
+        try:
+            self.adapter = get_adapter()
+        except Exception:
+            logging.exception("Network adapter detection failed")
+            self.adapter = "Wi-Fi"
+        finally:
+            self._adapter_ready.set()
+
+    def current_adapter(self):
+        return {"ready": self._adapter_ready.is_set(), "adapter": self.adapter}
 
     def minimize_window(self):
         if self.window:

@@ -79,15 +79,26 @@ class CoreTests(unittest.TestCase):
         updater_source = inspect.getsource(app.Api._download_update_worker)
         self.assertIn("$env:PYINSTALLER_RESET_ENVIRONMENT = '1'", updater_source)
 
-    def test_game_art_mapping_prefers_raster_covers_with_svg_fallback(self):
+    def test_game_art_is_local_only_and_never_waits_for_remote_hosts(self):
         import inspect
         art_function = inspect.getsource(app.get_game_art_uri)
-        for key in ("cs2.jpg", "valorant.jpg", "cod.jpg", "general.jpg"):
-            self.assertIn(key, art_function)
         self.assertIn("cs2.svg", art_function)
-        self.assertLess(art_function.index("cs2.jpg"), art_function.index("cs2.svg"))
-        self.assertIn("remote_art", art_function)
-        self.assertIn("img.nvidiagrid.net", art_function)
+        self.assertIn("valorant.svg", art_function)
+        self.assertNotIn("https://", art_function)
+        self.assertNotIn("urlopen", art_function)
+
+    def test_startup_defers_adapter_detection_to_background_thread(self):
+        import inspect
+        init_source = inspect.getsource(app.Api.__init__)
+        self.assertIn("threading.Thread", init_source)
+        self.assertIn("_detect_adapter", init_source)
+        self.assertIn("در حال شناسایی شبکه", init_source)
+
+    def test_ui_uses_local_system_font_and_low_cost_rendering(self):
+        html = app.HTML_UI
+        self.assertNotIn("fonts.googleapis.com", html)
+        self.assertIn("backdrop-filter: none !important", html)
+        self.assertIn("animation: none !important", html)
 
     def test_single_instance_guard_is_present(self):
         import inspect
