@@ -538,9 +538,10 @@ def run_privileged_dns_worker(parent_pid: int, request_directory: str) -> int:
     if parent_pid <= 0 or parent_pid == os.getpid():
         return 2
 
-    request_dir = Path(request_directory).resolve()
-    if not request_dir.is_absolute():
+    requested_directory = Path(request_directory).expanduser()
+    if not requested_directory.is_absolute():
         return 2
+    request_dir = requested_directory.resolve()
     DNS_REQUEST_DIR = request_dir
     ready_path = _dns_worker_ready_path(parent_pid)
     if not ready_path:
@@ -639,8 +640,8 @@ def _execute_dns_action(request: dict) -> dict:
     try:
         action = str(request.get("action", "")).strip().lower()
         adapter = str(request.get("adapter", "")).strip()
-        if not adapter or len(adapter) > 128 or any(ord(char) < 32 for char in adapter):
-            return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
+        if action not in ("connect", "reset", "flush"):
+            return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
 
         if action == "flush":
             flush = run_hidden(["ipconfig", "/flushdns"], timeout=5)
@@ -2357,7 +2358,8 @@ HTML_UI = r"""<!DOCTYPE html>
     if (button) { button.disabled = true; button.classList.add("busy"); }
     notify("در حال پاک‌سازی کش DNS ویندوز…");
     try {
-      const result = await window.pywebview.api.flush_dns_cache();
+      let result = await window.pywebview.api.flush_dns_cache();
+      if (result.pending) result = await waitForPrivilegedDnsResult(result.request_id);
       notify(result.msg, !result.ok);
     } catch (e) {
       notify("پاک‌سازی کش DNS انجام نشد؛ دسترسی مدیر ویندوز را بررسی کنید", true);
