@@ -34,11 +34,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.5.0",
+            "tag_name": "v1.5.1",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.5.0",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.5.1",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -46,7 +46,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.5.0")
+        self.assertEqual(result["latest_version"], "1.5.1")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -369,7 +369,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn('def run_network_diagnostics(self):', inspect.getsource(app.Api.run_network_diagnostics))
         self.assertIn('def flush_dns_cache(self):', inspect.getsource(app.Api.flush_dns_cache))
 
-    def test_internet_optimizer_page_has_real_diagnostics_and_live_controls(self):
+    def test_internet_optimizer_executes_actions_animates_and_verifies_results(self):
         html = app.HTML_UI
         for marker in (
             'id="tab-optimizer"',
@@ -380,20 +380,34 @@ class CoreTests(unittest.TestCase):
             'internetOptimizerLossMetric',
             'internetOptimizerFindings',
             'internetOptimizerTcpReachability',
-            'optimizer-guidance-list',
+            'internetOptimizerActions',
+            'internetOptimizerBeforeAfter',
+            'optimizer-hero.optimizing',
+            'optimizerOrbitSpin',
+            'restoreAutomaticDns',
+            'restore_optimizer_dns',
             'metric.status === "no_reply"',
             'gateway.status === "no_reply"',
-            'apply_internet_dns_recommendation',
             'internetOptimizerProgressFill',
         ):
             self.assertIn(marker, html)
+        optimizer_page = html[html.index('id="tab-optimizer"'):html.index('id="tab-settings"')]
+        self.assertNotIn("نکتهٔ فنی", optimizer_page)
+        self.assertNotIn("optimizer-method-note", optimizer_page)
+        self.assertNotIn("internetOptimizerRecommendation", optimizer_page)
+        self.assertNotIn("optimizer-guidance-list", optimizer_page)
+        self.assertNotIn("applyInternetDnsRecommendation", html)
+        worker_source = inspect.getsource(app.Api._run_internet_optimizer_worker)
+        self.assertIn('"action": "optimize"', worker_source)
+        self.assertIn("metric_snapshot(verified)", worker_source)
+        self.assertIn("optimization_actions", worker_source)
         self.assertIn("from internet_optimizer import InternetOptimizer, DNS_PROFILES", (ROOT / "nexora_net_optimizer.py").read_text(encoding="utf-8"))
         self.assertIn("def start_internet_optimization(self):", inspect.getsource(app.Api.start_internet_optimization))
         self.assertIn("threading.Thread(", inspect.getsource(app.Api.start_internet_optimization))
-        self.assertIn("InternetOptimizer(", inspect.getsource(app.Api._run_internet_optimizer_worker))
-        self.assertIn("report.recommendations", app.HTML_UI)
+        self.assertIn("InternetOptimizer(", worker_source)
         self.assertIn('quality[1]', app.HTML_UI)
         self.assertIn("internetOptimizerTcpReachability", app.HTML_UI)
+
 
     def test_optimizer_api_starts_only_one_background_analysis(self):
         api = object.__new__(app.Api)
@@ -415,38 +429,60 @@ class CoreTests(unittest.TestCase):
         fake_thread.start.assert_called_once()
         self.assertEqual(len(api._background_threads), 1)
 
-    def test_optimizer_dns_application_requires_the_latest_measured_recommendation(self):
+    def test_optimizer_dns_restore_uses_the_previously_saved_adapter_settings(self):
         api = object.__new__(app.Api)
-        api._internet_optimizer_lock = threading.Lock()
-        api._internet_optimizer_state = {
-            "running": False,
-            "result": {
-                "measured_at": int(time.time()),
-                "dns_recommendation": {"profile_id": "cloudflare"},
-            },
-        }
         api._adapter_ready = threading.Event()
         api._adapter_ready.set()
         api.adapter = "Wi-Fi"
         api._connection_refresh_requested = threading.Event()
-        with patch.object(app.sys, "platform", "win32"):
-            with patch.object(app, "is_admin", return_value=False):
-                with patch.object(app.Api, "connect_dns", return_value={"ok": True, "msg": "applied"}) as connect:
-                    applied = api.apply_internet_dns_recommendation("cloudflare")
-                    denied = api.apply_internet_dns_recommendation("google")
-        self.assertTrue(applied["ok"])
-        self.assertFalse(denied["ok"])
-        connect.assert_called_once_with("Cloudflare DNS", "1.1.1.1", "1.0.0.1")
+        with patch.object(app.sys, "platform", "win32"), \
+             patch.object(app, "is_admin", return_value=False), \
+             patch.object(app.Api, "_launch_privileged_dns_request", return_value={"ok": True, "msg": "restored"}) as worker:
+            result = api.restore_optimizer_dns()
+        self.assertTrue(result["ok"])
+        self.assertTrue(api._connection_refresh_requested.is_set())
+        worker.assert_called_once_with({"action": "restore_optimizer_dns", "adapter": "Wi-Fi"})
 
-    def test_optimizer_does_not_apply_dns_without_a_fresh_report(self):
-        api = object.__new__(app.Api)
-        api._internet_optimizer_lock = threading.Lock()
-        api._internet_optimizer_state = {"running": False, "result": None}
-        with patch.object(app.sys, "platform", "win32"):
-            with patch.object(app.Api, "connect_dns") as connect:
-                result = api.apply_internet_dns_recommendation("cloudflare")
+    def test_privileged_worker_accepts_only_the_optimizer_action_allowlist(self):
+        payload = json.dumps({"action": "optimize", "adapter": "Wi-Fi"}).encode("utf-8")
+        with patch.object(app, "_execute_dns_action", return_value={"ok": True, "actions": []}) as execute:
+            accepted = app._handle_dns_worker_payload(payload, 123, 123)
+            rejected = app._handle_dns_worker_payload(json.dumps({"action": "run_arbitrary"}).encode(), 123, 123)
+        self.assertTrue(accepted["ok"])
+        self.assertFalse(rejected["ok"])
+        execute.assert_called_once()
+
+    def test_automatic_optimizer_executes_real_windows_operations(self):
+        completed = type("Result", (), {"returncode": 0, "stdout": json.dumps({"ok": True, "actions": [
+            {"id": "cs2_qos", "title": "CS2 QoS", "status": "applied", "detail": "Policy verified"}
+        ]}), "stderr": ""})()
+        with patch.object(app, "run_hidden", return_value=completed) as runner:
+            result = app._execute_dns_action({
+                "action": "optimize", "adapter": "Wi-Fi", "is_wifi": False,
+                "fix_adapter_power": False, "flush_dns": False,
+                "repair_dns": False, "game_priority": True,
+            })
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["actions"][0]["id"], "cs2_qos")
+        script = runner.call_args.args[0][-1]
+        self.assertIn("New-NetQosPolicy", script)
+        self.assertIn("New-NetQosPolicy", script)
+        self.assertIn("Get-NetQosPolicy", script)
+        self.assertIn("PolicyStore PersistentStore", script)
+        self.assertIn("Disable-NetAdapterPowerManagement -Name $name -SelectiveSuspend -NoRestart", script)
+
+    def test_restore_optimizer_dns_fails_closed_when_network_type_cannot_be_verified(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as temp_dir:
+            backup = Path(temp_dir) / "internet_optimizer_dns_backup.json"
+            backup.write_text(json.dumps({"adapters": {"Wi-Fi": {"dhcp": "Enabled", "servers": ["192.168.1.1"]}}}), encoding="utf-8")
+            failed = subprocess.CompletedProcess(["powershell"], 1, "", "error")
+            with patch.object(app, "USER_DATA_DIR", temp_dir), \
+                 patch.object(app, "run_hidden", return_value=failed) as runner:
+                result = app._execute_dns_action({"action": "restore_optimizer_dns", "adapter": "Wi-Fi"})
         self.assertFalse(result["ok"])
-        connect.assert_not_called()
+        runner.assert_called_once()
+
 
     def test_home_dashboard_has_no_vip_promotion_panel(self):
         html = app.HTML_UI

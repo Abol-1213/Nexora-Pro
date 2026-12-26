@@ -1,8 +1,6 @@
 # Nexora Pro
 
-Nexora Pro is a Windows desktop utility with a PyWebView interface for game DNS configuration, evidence-based Internet diagnostics, connection monitoring, and GitHub Releases update checking.
-
-> **Network measurement note:** the Internet optimizer separates local Gateway measurements, ICMP responses to multiple public destinations, TCP reachability checks, real UDP DNS queries, Wi-Fi signal strength, and network-adapter error counters. These measurements help identify likely fault domains, but they do not directly measure the live UDP route to a specific game server. Changing DNS may improve name resolution; it does not guarantee lower in-game ping or repair an ISP/router fault.
+Nexora Pro is a Windows desktop utility with a PyWebView interface for game network configuration, automatic Windows network optimization, repeated connection measurements, connection monitoring, and GitHub Releases update checking.
 
 ## Requirements
 
@@ -23,17 +21,23 @@ On Windows, the app requests administrator approval once at startup for a small,
 
 ## Internet optimization
 
-The **بهینه‌سازی اینترنت** workspace runs an asynchronous, multi-layer diagnostic in a background worker so the PyWebView interface remains responsive.
+The **بهینه‌سازی اینترنت** workspace runs off the UI thread, measures the active adapter and network path, applies safe Windows changes selected from the measured findings, and performs a second complete measurement to show the before/after result.
 
-The report measures:
-- Local Gateway ICMP latency, jitter, and response loss separately from Internet destinations.
-- ICMP latency/loss to three independent public endpoints, plus TCP/443 reachability when all public ICMP probes fail. This helps avoid mistaking ICMP filtering for confirmed packet loss.
-- Actual UDP DNS queries to the configured resolvers and known public DNS pairs; a DNS replacement is suggested only when both addresses in the pair respond successfully and the measured primary is materially faster.
-- Wi-Fi signal/channel when the active adapter is wireless, and the change in Windows adapter packet-error/discard counters during the test.
+Each run performs:
+- 20 ICMP probes to the local Gateway and three independent public destinations
+- Three TCP/443 connection attempts to two public destinations on every run, not only when Ping fails
+- Actual UDP DNS queries to the configured resolvers and public DNS pairs
+- Wi-Fi signal/channel measurements and adapter packet-error/discard counter deltas
 
-The app classifies local-link, Wi-Fi, adapter, probable upstream, DNS, and inconclusive/filtered-probe conditions separately. It does not claim that Windows can repair a congested router, weak radio coverage, a faulty cable, or ISP routing. For those cases the report gives evidence and practical next steps. A DNS recommendation is never applied automatically: the user must approve it, the recommendation must match the latest scan, and the existing elevated DNS worker performs the change. A fresh diagnostic is then run to measure the result.
+The run automatically applies only the changes supported by the measurements:
+- Sets the active AC wireless-adapter power plan to Maximum Performance when Wi-Fi is in use, without changing battery power settings
+- Disables adapter selective-suspend only when local-link, Wi-Fi, or adapter-error findings justify it and the adapter currently reports that feature as enabled
+- Replaces DNS only when the current resolver is measured as slow/unresponsive and both servers in an alternative DNS pair pass real DNS queries. The previous DNS configuration is saved and can be restored from the result panel. Domain-authenticated network connections are not modified
+- Creates and verifies a persistent Windows QoS policy matching `cs2.exe` so CS2 traffic is marked for higher local network priority
 
-The diagnostic score summarizes the measured conditions in that scan; it is not a guarantee of game-server latency or an independent ISP quality certification.
+After applying the actions, Nexora repeats the connection measurements and displays the actual actions, their outcomes, and before/after values. A single missing ICMP reply is not classified as confirmed Internet packet loss; repeated TCP connection results are used as a second transport signal.
+
+Windows cannot repair a congested ISP/backhaul, physical cable fault, weak access-point placement, or router radio interference through a client-side setting. QoS markings may be ignored or rewritten by a router or ISP, so they are not a guarantee of lower live game ping. The optimizer does not invent a CS2 server address; the actual in-game route depends on the server to which the player is connected.
 
 ## SMTP / OTP setup
 

@@ -61,7 +61,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 DNS_REQUEST_DIR = Path(USER_DATA_DIR) / "dns_requests"
 DNS_PIPE_PREFIX = r"\\.\pipe\NexoraProDns"
@@ -539,7 +539,7 @@ def _handle_dns_worker_payload(payload: bytes, client_pid: int, parent_pid: int)
         if not isinstance(request, dict):
             raise ValueError("DNS request must be a JSON object")
         action = str(request.get("action", "")).strip().lower()
-        if action not in ("connect", "reset", "flush"):
+        if action not in ("connect", "reset", "flush", "optimize", "restore_optimizer_dns"):
             return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
         return _execute_dns_action(request)
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
@@ -877,7 +877,7 @@ def _execute_dns_action(request: dict) -> dict:
     try:
         action = str(request.get("action", "")).strip().lower()
         adapter = str(request.get("adapter", "")).strip()
-        if action not in ("connect", "reset", "flush"):
+        if action not in ("connect", "reset", "flush", "optimize", "restore_optimizer_dns"):
             return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
 
         if action == "flush":
@@ -887,6 +887,334 @@ def _execute_dns_action(request: dict) -> dict:
             detail = (flush.stderr or flush.stdout or "").strip()
             logging.warning("DNS cache flush returned %s: %s", flush.returncode, detail)
             return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ سرویس DNS Client ویندوز را بررسی کنید"}
+
+        if action == "restore_optimizer_dns":
+            if not adapter or len(adapter) > 128 or any(ord(char) < 32 or ord(char) == 127 for char in adapter):
+                return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
+            backup_path = Path(USER_DATA_DIR) / "internet_optimizer_dns_backup.json"
+            if not backup_path.is_file():
+                return {"ok": False, "msg": "نسخه پشتیبان DNS برای این کارت شبکه پیدا نشد"}
+            try:
+                backup = json.loads(backup_path.read_text(encoding="utf-8"))
+                saved = (backup.get("adapters") or {}).get(adapter)
+            except (OSError, ValueError, json.JSONDecodeError):
+                logging.exception("Could not read the automatic DNS backup")
+                return {"ok": False, "msg": "خواندن نسخه پشتیبان DNS ناموفق بود"}
+            if not isinstance(saved, dict):
+                return {"ok": False, "msg": "نسخه پشتیبان DNS برای این کارت شبکه وجود ندارد"}
+
+            check_script = f"""
+$ErrorActionPreference = 'Stop'
+$name = '{adapter.replace("'", "''")}'
+$category = Get-NetConnectionProfile -InterfaceAlias $name -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($category -and [string]$category.NetworkCategory -eq 'DomainAuthenticated') {{
+  [pscustomobject]@{{ domain = $true }} | ConvertTo-Json -Compress
+}} else {{
+  [pscustomobject]@{{ domain = $false }} | ConvertTo-Json -Compress
+}}
+"""
+            try:
+                check = run_hidden(["powershell", "-NoProfile", "-NonInteractive", "-Command", check_script], timeout=8)
+                if check.returncode != 0 or not check.stdout.strip():
+                    raise RuntimeError("وضعیت شبکه قابل تأیید نیست")
+                state = json.loads(check.stdout.strip())
+                if not isinstance(state, dict) or "domain" not in state:
+                    raise ValueError("خروجی وضعیت شبکه معتبر نیست")
+                if state.get("domain"):
+                    return {"ok": False, "msg": "این اتصال اکنون به دامنه سازمانی متصل است؛ برای حفظ دسترسی سازمانی DNS بازگردانی نشد"}
+            except Exception as exc:
+                logging.exception("Could not validate the current network category before DNS restore")
+                return {"ok": False, "msg": "وضعیت شبکه تأیید نشد؛ برای جلوگیری از قطع دسترسی DNS تغییر نکرد"}
+
+            servers = []
+            for value in (saved.get("servers") or []):
+                try:
+                    parsed = ipaddress.ip_address(str(value).strip())
+                    if parsed.version == 4:
+                        servers.append(str(parsed))
+                except ValueError:
+                    continue
+            if str(saved.get("dhcp") or "").lower() == "enabled" or not servers:
+                restored = run_hidden(
+                    ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "dhcp"],
+                    timeout=10,
+                )
+            else:
+                restored = run_hidden(
+                    ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "static", servers[0]],
+                    timeout=10,
+                )
+                if restored.returncode == 0:
+                    for index, address in enumerate(servers[1:], start=2):
+                        added = run_hidden(
+                            ["netsh", "interface", "ip", "add", "dns", f"name={adapter}", address, f"index={index}"],
+                            timeout=8,
+                        )
+                        if added.returncode != 0:
+                            return {"ok": False, "msg": "بازگردانی DNS کامل نشد؛ نسخه پشتیبان نگه داشته شد"}
+            if restored.returncode != 0:
+                return {"ok": False, "msg": "بازگردانی DNS قبلی ناموفق بود؛ نسخه پشتیبان نگه داشته شد"}
+            run_hidden(["ipconfig", "/flushdns"], timeout=5)
+            adapters = backup.get("adapters") or {}
+            adapters.pop(adapter, None)
+            backup["adapters"] = adapters
+            try:
+                temporary_backup = backup_path.with_suffix(".tmp")
+                temporary_backup.write_text(json.dumps(backup, ensure_ascii=False), encoding="utf-8")
+                os.replace(temporary_backup, backup_path)
+            except OSError:
+                logging.exception("Could not remove the restored DNS backup entry")
+            return {"ok": True, "msg": "DNS قبلی با موفقیت بازگردانی شد"}
+
+        if action == "optimize":
+            if not adapter or len(adapter) > 128 or any(ord(char) < 32 or ord(char) == 127 for char in adapter):
+                return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
+
+            actions = []
+            profile_id = str(request.get("dns_profile_id") or "").strip().lower()
+            profile = DNS_PROFILES.get(profile_id)
+            if bool(request.get("repair_dns")) and profile:
+                try:
+                    safe_name = adapter.replace("'", "''")
+                    inspect_script = f"""
+$ErrorActionPreference = 'Stop'
+$name = '{safe_name}'
+$iface = Get-NetIPInterface -InterfaceAlias $name -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1
+$dns = Get-DnsClientServerAddress -InterfaceAlias $name -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1
+$category = Get-NetConnectionProfile -InterfaceAlias $name -ErrorAction SilentlyContinue | Select-Object -First 1
+[pscustomobject]@{{
+  dhcp = [string]$iface.Dhcp
+  servers = @($dns.ServerAddresses)
+  network_category = if ($category) {{ [string]$category.NetworkCategory }} else {{ 'Unknown' }}
+}} | ConvertTo-Json -Compress
+"""
+                    inspected = run_hidden(["powershell", "-NoProfile", "-NonInteractive", "-Command", inspect_script], timeout=10)
+                    if inspected.returncode != 0 or not inspected.stdout.strip():
+                        raise RuntimeError("خواندن تنظیمات فعلی DNS ناموفق بود")
+                    dns_state = json.loads(inspected.stdout.strip())
+                    if str(dns_state.get("network_category", "")).lower() == "domainauthenticated":
+                        actions.append({
+                            "id": "dns",
+                            "title": "DNS فعلی شبکه",
+                            "status": "skipped",
+                            "detail": "به دلیل احراز هویت دامنهٔ سازمانی، DNS سفارشی شبکه بدون تغییر باقی ماند",
+                        })
+                    else:
+                        backup_path = Path(USER_DATA_DIR) / "internet_optimizer_dns_backup.json"
+                        backup_path.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            backup = json.loads(backup_path.read_text(encoding="utf-8")) if backup_path.exists() else {"adapters": {}}
+                        except (OSError, ValueError, json.JSONDecodeError):
+                            backup = {"adapters": {}}
+                        adapter_backups = backup.setdefault("adapters", {})
+                        if adapter not in adapter_backups:
+                            raw_servers = dns_state.get("servers") or []
+                            if isinstance(raw_servers, str):
+                                raw_servers = [raw_servers]
+                            saved_servers = []
+                            for value in raw_servers:
+                                try:
+                                    parsed = ipaddress.ip_address(str(value).strip())
+                                    if parsed.version == 4:
+                                        saved_servers.append(str(parsed))
+                                except ValueError:
+                                    continue
+                            adapter_backups[adapter] = {
+                                "dhcp": str(dns_state.get("dhcp") or "Enabled"),
+                                "servers": saved_servers,
+                                "saved_at": int(time.time()),
+                            }
+                            temporary_backup = backup_path.with_suffix(".tmp")
+                            temporary_backup.write_text(json.dumps(backup, ensure_ascii=False), encoding="utf-8")
+                            os.replace(temporary_backup, backup_path)
+
+                        first = run_hidden(
+                            ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "static", profile["primary"]],
+                            timeout=12,
+                        )
+                        second = run_hidden(
+                            ["netsh", "interface", "ip", "add", "dns", f"name={adapter}", profile["secondary"], "index=2"],
+                            timeout=12,
+                        ) if first.returncode == 0 else None
+                        if first.returncode == 0 and second and second.returncode == 0:
+                            run_hidden(["ipconfig", "/flushdns"], timeout=5)
+                            actions.append({
+                                "id": "dns",
+                                "title": "اصلاح DNS ویندوز",
+                                "status": "applied",
+                                "detail": f"DNS {profile['name']} پس از تأیید پاسخ هر دو سرور جایگزین شد؛ تنظیم قبلی برای بازگردانی نگه‌داری شد",
+                            })
+                        else:
+                            original = adapter_backups.get(adapter, {})
+                            old_servers = original.get("servers") or []
+                            if str(original.get("dhcp", "")).lower() == "enabled" or not old_servers:
+                                run_hidden(["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "dhcp"], timeout=8)
+                            else:
+                                run_hidden(["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "static", str(old_servers[0])], timeout=8)
+                                for index, address in enumerate(old_servers[1:], start=2):
+                                    run_hidden(["netsh", "interface", "ip", "add", "dns", f"name={adapter}", str(address), f"index={index}"], timeout=8)
+                            actions.append({
+                                "id": "dns",
+                                "title": "اصلاح DNS ویندوز",
+                                "status": "failed",
+                                "detail": "تغییر کامل DNS انجام نشد و تنظیم قبلی بازیابی شد",
+                            })
+                except Exception as exc:
+                    logging.exception("Automatic DNS repair failed")
+                    actions.append({
+                        "id": "dns",
+                        "title": "اصلاح DNS ویندوز",
+                        "status": "failed",
+                        "detail": f"تغییر DNS انجام نشد ({type(exc).__name__})",
+                    })
+
+            is_wifi = "$true" if bool(request.get("is_wifi")) else "$false"
+            fix_adapter_power = "$true" if bool(request.get("fix_adapter_power")) else "$false"
+            flush_dns = "$true" if bool(request.get("flush_dns")) else "$false"
+            game_priority = "$true" if request.get("game_priority", True) is not False else "$false"
+            safe_name = adapter.replace("'", "''")
+            script = f"""
+$ErrorActionPreference = 'Stop'
+$name = '{safe_name}'
+$isWifi = {is_wifi}
+$fixAdapterPower = {fix_adapter_power}
+$flushDns = {flush_dns}
+$gamePriority = {game_priority}
+$actions = @()
+function Add-OptimizerAction($id, $title, $status, $detail) {{
+  $script:actions += [pscustomobject]@{{ id=$id; title=$title; status=$status; detail=$detail }}
+}}
+
+if ($isWifi) {{
+  try {{
+    $activeText = (& powercfg.exe /GETACTIVESCHEME 2>$null | Out-String)
+    $scheme = [regex]::Match($activeText, '[0-9a-fA-F]{{8}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{12}}')
+    if ($scheme.Success) {{
+      $sub = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
+      $setting = '12bbebe6-58d6-4636-95bb-3217ef867c1a'
+      $query = (& powercfg.exe /GETACVALUEINDEX $scheme.Value $sub $setting 2>$null | Out-String)
+      $hexValues = [regex]::Matches($query, '0x([0-9a-fA-F]{{1,8}})')
+      if ($hexValues.Count -gt 0) {{
+        $current = [Convert]::ToInt32($hexValues[$hexValues.Count - 1].Groups[1].Value, 16)
+        if ($current -gt 0) {{
+          & powercfg.exe /SETACVALUEINDEX $scheme.Value $sub $setting 0 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {{
+            & powercfg.exe /SETACTIVE $scheme.Value 2>$null | Out-Null
+            $verifyText = (& powercfg.exe /GETACVALUEINDEX $scheme.Value $sub $setting 2>$null | Out-String)
+            $verifyValues = [regex]::Matches($verifyText, '0x([0-9a-fA-F]{{1,8}})')
+            if ($verifyValues.Count -gt 0 -and [Convert]::ToInt32($verifyValues[$verifyValues.Count - 1].Groups[1].Value, 16) -eq 0) {{
+              Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'applied' 'حالت ذخیره انرژی بی‌سیم در برق شهری روی حداکثر عملکرد تنظیم شد'
+            }} else {{
+              Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'failed' 'تنظیم عملکرد Wi-Fi پس از اعمال تأیید نشد'
+            }}
+          }} else {{
+            Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'failed' 'ویندوز تنظیم عملکرد Wi-Fi را نپذیرفت'
+          }}
+        }} else {{
+          Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'already' 'حالت حداکثر عملکرد از قبل فعال بود'
+        }}
+      }} else {{
+        Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'skipped' 'تنظیم عملکرد Wi-Fi در طرح برق فعلی قابل خواندن نبود'
+      }}
+    }} else {{
+      Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'skipped' 'طرح برق فعال ویندوز شناسایی نشد'
+    }}
+  }} catch {{
+    Add-OptimizerAction 'wifi_power' 'حالت عملکرد Wi-Fi' 'failed' 'تنظیم عملکرد Wi-Fi با خطا روبه‌رو شد'
+  }}
+}}
+
+if ($fixAdapterPower) {{
+  try {{
+    $power = Get-NetAdapterPowerManagement -Name $name -ErrorAction Stop
+    if ($power.SelectiveSuspend -eq 'Enabled') {{
+      Disable-NetAdapterPowerManagement -Name $name -SelectiveSuspend -NoRestart -ErrorAction Stop | Out-Null
+      $verify = Get-NetAdapterPowerManagement -Name $name -ErrorAction Stop
+      if ($verify.SelectiveSuspend -eq 'Disabled') {{
+        Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'applied' 'تعلیق انتخابی صرفه‌جویی انرژی برای کارت شبکه غیرفعال و دوباره بررسی شد'
+      }} else {{
+        Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'failed' 'تغییر تعلیق انتخابی پس از اجرا تأیید نشد'
+      }}
+    }} elseif ($power.SelectiveSuspend -eq 'Disabled') {{
+      Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'already' 'تعلیق انتخابی کارت شبکه از قبل غیرفعال بود'
+    }} else {{
+      Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'skipped' 'این کارت شبکه از تعلیق انتخابی پشتیبانی نمی‌کند'
+    }}
+  }} catch {{
+    Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'skipped' 'تنظیم تعلیق انتخابی برای این درایور در دسترس نبود'
+  }}
+}}
+
+if ($gamePriority) {{
+  try {{
+    $policyName = 'NexoraPro-CS2-GamePriority'
+    $existing = @(Get-NetQosPolicy -PolicyStore PersistentStore -ErrorAction SilentlyContinue | Where-Object {{ $_.Name -eq $policyName }})
+    if ($existing.Count -gt 0) {{
+      $policy = $existing[0]
+      if ($policy.AppPathNameMatchCondition -ieq 'cs2.exe' -and [int]$policy.DSCPAction -eq 46) {{
+        Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'already' 'قانون اولویت ترافیک CS2 از قبل فعال بود'
+      }} else {{
+        Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'skipped' 'قانونی با همین نام و تنظیم متفاوت وجود دارد؛ برای جلوگیری از بازنویسی حفظ شد'
+      }}
+    }} else {{
+      New-NetQosPolicy -Name $policyName -AppPathNameMatchCondition 'cs2.exe' -DSCPAction 46 -PriorityValue8021Action 6 -NetworkProfile All -PolicyStore PersistentStore -ErrorAction Stop | Out-Null
+      $verify = @(Get-NetQosPolicy -PolicyStore PersistentStore -ErrorAction Stop | Where-Object {{ $_.Name -eq $policyName }})
+      if ($verify.Count -gt 0 -and $verify[0].AppPathNameMatchCondition -ieq 'cs2.exe' -and [int]$verify[0].DSCPAction -eq 46) {{
+        Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'applied' 'قانون QoS برای علامت‌گذاری بسته‌های CS2 با اولویت بالا ایجاد شد'
+      }} else {{
+        Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'failed' 'قانون اولویت ترافیک پس از ایجاد تأیید نشد'
+      }}
+    }}
+  }} catch {{
+    Add-OptimizerAction 'cs2_qos' 'اولویت ترافیک Counter-Strike 2' 'skipped' 'قابلیت QoS در این نسخه یا پیکربندی ویندوز در دسترس نبود'
+  }}
+}}
+
+if ($flushDns) {{
+  try {{
+    & ipconfig.exe /flushdns 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {{
+      Add-OptimizerAction 'dns_cache' 'پاک‌سازی کش DNS' 'applied' 'کش DNS ویندوز پس از شناسایی اختلال پاک‌سازی شد'
+    }} else {{
+      Add-OptimizerAction 'dns_cache' 'پاک‌سازی کش DNS' 'failed' 'پاک‌سازی کش DNS انجام نشد'
+    }}
+  }} catch {{
+    Add-OptimizerAction 'dns_cache' 'پاک‌سازی کش DNS' 'failed' 'پاک‌سازی کش DNS با خطا روبه‌رو شد'
+  }}
+}}
+
+[pscustomobject]@{{ ok=$true; actions=@($actions) }} | ConvertTo-Json -Compress -Depth 4
+"""
+            try:
+                result = run_hidden(
+                    ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+                    timeout=35,
+                )
+                if result.returncode == 0 and result.stdout.strip():
+                    payload = json.loads(result.stdout.strip())
+                    if isinstance(payload, dict) and payload.get("ok"):
+                        actions.extend(payload.get("actions") or [])
+                    else:
+                        actions.append({
+                            "id": "windows_optimize", "title": "تنظیمات ویندوز",
+                            "status": "failed", "detail": "خروجی معتبر از موتور تنظیمات ویندوز دریافت نشد",
+                        })
+                else:
+                    actions.append({
+                        "id": "windows_optimize", "title": "تنظیمات ویندوز",
+                        "status": "failed", "detail": "اجرای تنظیمات بهینه‌سازی ویندوز ناموفق بود",
+                    })
+            except Exception as exc:
+                logging.exception("Windows network optimization actions failed")
+                actions.append({
+                    "id": "windows_optimize", "title": "تنظیمات ویندوز",
+                    "status": "failed", "detail": f"اجرای تنظیمات ویندوز ناموفق بود ({type(exc).__name__})",
+                })
+            return {
+                "ok": True,
+                "actions": actions,
+                "msg": "عملیات بهینه‌سازی خودکار اجرا شد",
+            }
 
         if action in ("connect", "reset"):
             if not adapter or len(adapter) > 128 or any(ord(char) < 32 for char in adapter):
@@ -1702,7 +2030,7 @@ HTML_UI = r"""<!DOCTYPE html>
     box-shadow: none !important;
   }
 
-  /* NEXORA 1.4.0 — evidence-based Internet optimization workspace */
+  /* NEXORA 1.5.0 — automatic Internet optimization and verification */
   .optimizer-page { gap:15px; align-content:start; }
   .optimizer-hero {
     position:relative; overflow:hidden; min-height:190px; padding:24px 27px;
@@ -1723,14 +2051,39 @@ HTML_UI = r"""<!DOCTYPE html>
   .optimizer-orbit::after { inset:27px; border-color:rgba(250,204,21,.21); }
   .optimizer-orbit-core { z-index:1; width:65px; height:65px; border-radius:20px; display:grid; place-items:center; color:#ffe28b; background:linear-gradient(145deg,rgba(250,204,21,.22),rgba(56,189,248,.10)); border:1px solid rgba(250,204,21,.34); }
   .optimizer-orbit-core svg { width:32px; height:32px; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round; }
+  .optimizer-hero.optimizing .optimizer-orbit { animation:optimizerOrbitGlow 2.2s ease-in-out infinite; }
+  .optimizer-hero.optimizing .optimizer-orbit::before { border-top-color:#facc15; border-right-color:rgba(56,189,248,.8); animation:optimizerOrbitSpin 2.8s linear infinite; }
+  .optimizer-hero.optimizing .optimizer-orbit::after { border-bottom-color:#facc15; border-left-color:rgba(56,189,248,.75); animation:optimizerOrbitSpin 1.65s linear infinite reverse; }
+  .optimizer-hero.optimizing .optimizer-orbit-core { animation:optimizerCorePulse 1.35s ease-in-out infinite; }
+  .optimizer-hero.optimizing .optimizer-orbit-core svg { animation:optimizerIconSpin 3.8s linear infinite; }
+  .optimizer-hero.optimizing .optimizer-eyebrow { animation:optimizerTextPulse 1.5s ease-in-out infinite; }
   .optimizer-progress-panel { display:none; flex:1 0 100%; width:100%; margin-top:3px; padding:12px 14px; border-radius:12px; border:1px solid rgba(250,204,21,.16); background:rgba(3,7,13,.52); gap:8px; }
   .optimizer-progress-panel.active { display:grid; }
   .optimizer-progress-head { display:flex; justify-content:space-between; align-items:center; gap:12px; color:#dce4ef; font-size:10px; }
   .optimizer-progress-head strong { color:#f6d875; }
   .optimizer-progress-value { color:#f6d875; direction:ltr; font-variant-numeric:tabular-nums; }
   .optimizer-progress-track { height:6px; border-radius:20px; overflow:hidden; background:rgba(255,255,255,.09); }
-  .optimizer-progress-fill { height:100%; width:0; border-radius:20px; background:linear-gradient(90deg,#d49b20,#ffe58d,#42c5e9); transition:width .35s ease; }
+  .optimizer-progress-fill { position:relative; height:100%; width:0; border-radius:20px; background:linear-gradient(90deg,#d49b20,#ffe58d,#42c5e9); transition:width .35s ease; }
+  .optimizer-hero.optimizing .optimizer-progress-fill::after { content:""; position:absolute; inset:0; background:linear-gradient(90deg,transparent,rgba(255,255,255,.8),transparent); transform:translateX(-100%); animation:optimizerProgressShine 1.4s ease-in-out infinite; }
+  .optimizer-hero.optimizing .optimizer-progress-track { box-shadow:0 0 14px rgba(250,204,21,.22); }
+  .optimizer-hero.optimizing #internetOptimizerStartBtn svg { animation:optimizerIconSpin 1.5s linear infinite; }
   .optimizer-progress-message { color:#8d9cb0; font-size:9px; line-height:1.7; }
+  @keyframes optimizerOrbitSpin { to { transform:rotate(360deg); } }
+  @keyframes optimizerIconSpin { to { transform:rotate(360deg); } }
+  @keyframes optimizerCorePulse { 0%,100% { transform:scale(.94); box-shadow:0 0 0 rgba(250,204,21,0); } 50% { transform:scale(1.06); box-shadow:0 0 24px rgba(250,204,21,.24); } }
+  @keyframes optimizerOrbitGlow { 0%,100% { box-shadow:0 0 0 rgba(56,189,248,0); } 50% { box-shadow:0 0 28px rgba(56,189,248,.12); } }
+  @keyframes optimizerTextPulse { 0%,100% { opacity:1; } 50% { opacity:.62; } }
+  @keyframes optimizerProgressShine { to { transform:translateX(100%); } }
+  @media(prefers-reduced-motion:reduce) {
+    .optimizer-hero.optimizing .optimizer-orbit,
+    .optimizer-hero.optimizing .optimizer-orbit::before,
+    .optimizer-hero.optimizing .optimizer-orbit::after,
+    .optimizer-hero.optimizing .optimizer-orbit-core,
+    .optimizer-hero.optimizing .optimizer-orbit-core svg,
+    .optimizer-hero.optimizing .optimizer-eyebrow,
+    .optimizer-hero.optimizing .optimizer-progress-fill::after,
+    .optimizer-hero.optimizing #internetOptimizerStartBtn svg { animation:none !important; }
+  }
   .optimizer-overview-grid { display:grid; grid-template-columns:minmax(210px,.7fr) minmax(0,1.3fr); gap:13px; }
   .optimizer-score-card,.optimizer-summary-card,.optimizer-panel { min-width:0; border:1px solid rgba(255,255,255,.08); border-radius:16px; background:linear-gradient(145deg,rgba(21,26,36,.98),rgba(10,13,19,.98)); }
   .optimizer-score-card { padding:18px; display:grid; justify-items:center; align-content:center; gap:9px; text-align:center; }
@@ -1783,16 +2136,27 @@ HTML_UI = r"""<!DOCTYPE html>
   .optimizer-finding-copy { display:grid; gap:4px; min-width:0; }
   .optimizer-finding-copy strong { color:#e5edf7; font-size:10px; }
   .optimizer-finding-copy p { margin:0; color:#8593a6; font-size:9px; line-height:1.8; }
-  .optimizer-recommendation { display:grid; gap:9px; padding:13px; border-radius:12px; border:1px solid rgba(250,204,21,.2); background:linear-gradient(135deg,rgba(250,204,21,.075),rgba(255,255,255,.015)); }
-  .optimizer-recommendation strong { color:#f6df98; font-size:11px; }
-  .optimizer-recommendation p { color:#a6b2c1; margin:0; font-size:9px; line-height:1.8; }
-  .optimizer-recommendation .btn { justify-self:start; font-size:10px; }
-  .optimizer-guidance-list { display:grid; gap:7px; }
-  .optimizer-guidance-item { display:grid; grid-template-columns:17px minmax(0,1fr); gap:8px; align-items:start; padding:10px; border:1px solid rgba(255,255,255,.06); border-radius:10px; background:rgba(255,255,255,.025); color:#aab7c7; font-size:9px; line-height:1.9; }
-  .optimizer-guidance-item::before { content:"✓"; display:grid; place-items:center; width:17px; height:17px; border-radius:50%; color:#122018; background:#66d7a4; font-size:10px; font-weight:950; }
+  .optimizer-action-list { display:grid; gap:8px; }
+  .optimizer-action-row { display:grid; grid-template-columns:7px minmax(0,1fr) auto; gap:10px; align-items:center; padding:11px; border-radius:11px; background:rgba(255,255,255,.025); border:1px solid rgba(255,255,255,.065); }
+  .optimizer-action-bar { width:5px; height:100%; min-height:32px; border-radius:8px; background:#94a3b8; }
+  .optimizer-action-row.applied .optimizer-action-bar { background:#34d399; box-shadow:0 0 10px rgba(52,211,153,.3); }
+  .optimizer-action-row.failed .optimizer-action-bar { background:#fb7185; }
+  .optimizer-action-row.skipped .optimizer-action-bar,.optimizer-action-row.already .optimizer-action-bar,.optimizer-action-row.unchanged .optimizer-action-bar { background:#eab308; }
+  .optimizer-action-copy { display:grid; gap:4px; min-width:0; }
+  .optimizer-action-copy strong { color:#e7edf5; font-size:10px; }
+  .optimizer-action-copy p { margin:0; color:#8d9cb0; font-size:9px; line-height:1.8; }
+  .optimizer-action-state { padding:4px 7px; border-radius:7px; color:#cbd5e1; background:rgba(255,255,255,.05); font-size:8px; white-space:nowrap; }
+  .optimizer-action-row.applied .optimizer-action-state { color:#86efac; background:rgba(52,211,153,.09); }
+  .optimizer-action-row.failed .optimizer-action-state { color:#fda4af; background:rgba(251,113,133,.09); }
+  .optimizer-action-restore { justify-self:start; margin-top:4px; font-size:9px; }
+  .optimizer-before-after { display:none; gap:7px; margin-top:4px; padding-top:11px; border-top:1px solid rgba(255,255,255,.07); }
+  .optimizer-before-after.active { display:grid; }
+  .optimizer-before-after-title { color:#dbe5f1; font-size:9px; font-weight:900; }
+  .optimizer-delta-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; }
+  .optimizer-delta-item { display:grid; gap:4px; min-width:0; padding:8px; border-radius:9px; border:1px solid rgba(255,255,255,.055); background:rgba(255,255,255,.025); }
+  .optimizer-delta-item span { color:#8291a5; font-size:8px; }
+  .optimizer-delta-item strong { color:#f4d779; font-size:9px; direction:ltr; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .optimizer-empty { color:#77869a; border:1px dashed rgba(255,255,255,.12); border-radius:11px; padding:16px; text-align:center; font-size:9px; line-height:1.9; }
-  .optimizer-method-note { color:#748196; font-size:9px; line-height:1.95; padding:11px 13px; border-radius:11px; border:1px solid rgba(255,255,255,.055); background:rgba(255,255,255,.018); }
-  .optimizer-method-note strong { color:#c8d2df; }
   @media(max-width:1050px) { .optimizer-overview-grid,.optimizer-detail-grid { grid-template-columns:1fr; } }
   @media(max-width:780px) {
     .optimizer-hero { padding:18px; }
@@ -1998,7 +2362,7 @@ HTML_UI = r"""<!DOCTYPE html>
           <div class="optimizer-hero-copy">
             <div class="optimizer-eyebrow">NEXORA NETWORK INTELLIGENCE · REAL DIAGNOSTICS</div>
             <h2>بهینه‌سازی اینترنت</h2>
-            <p>تحلیل چندلایهٔ کارت شبکه، Gateway، مسیر اینترنت، پاسخ DNS و کیفیت Wi‑Fi برای پیدا کردن علت‌های واقعی پینگ ناپایدار و Packet Loss؛ بدون دستکاری کورکورانهٔ تنظیمات ویندوز.</p>
+            <p>سنجش اتصال، اجرای تنظیمات امن و متناسب با وضعیت ویندوز، سپس اندازه‌گیری مجدد برای بررسی نتیجه</p>
             <div class="optimizer-actions">
               <button id="internetOptimizerStartBtn" class="btn btn-gold" onclick="startInternetOptimization()">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="5"/></svg>
@@ -2016,7 +2380,7 @@ HTML_UI = r"""<!DOCTYPE html>
               <span id="internetOptimizerProgressValue" class="optimizer-progress-value">0%</span>
             </div>
             <div class="optimizer-progress-track"><div id="internetOptimizerProgressFill" class="optimizer-progress-fill"></div></div>
-            <div id="internetOptimizerProgressMessage" class="optimizer-progress-message">در حال آماده‌سازی تست‌ها…</div>
+            <div id="internetOptimizerProgressMessage" class="optimizer-progress-message">در حال آماده‌سازی سنجش و تنظیمات…</div>
           </div>
         </section>
 
@@ -2031,7 +2395,11 @@ HTML_UI = r"""<!DOCTYPE html>
           <section class="optimizer-summary-card">
             <div class="optimizer-summary-kicker">NETWORK HEALTH REPORT</div>
             <div id="internetOptimizerSummary" class="optimizer-summary-title">هنوز تحلیلی اجرا نشده است</div>
-            <div id="internetOptimizerSummaryDetail" class="optimizer-summary-detail">برای تشخیص محل بروز مشکل، آزمون چندمرحله‌ای را اجرا کنید. نتیجه شامل شواهد هر مرحله و پیشنهاد اصلاح متناسب خواهد بود.</div>
+            <div id="internetOptimizerSummaryDetail" class="optimizer-summary-detail">پس از اجرا، تنظیمات اعمال‌شده و نتیجهٔ اندازه‌گیری مجدد نمایش داده می‌شود</div>
+            <div id="internetOptimizerBeforeAfter" class="optimizer-before-after">
+              <strong class="optimizer-before-after-title">مقایسه قبل و بعد از بهینه‌سازی</strong>
+              <div id="internetOptimizerDeltaGrid" class="optimizer-delta-grid"></div>
+            </div>
             <div class="optimizer-summary-foot">
               <span id="internetOptimizerQualityChip" class="optimizer-chip">در انتظار بررسی</span>
               <span id="internetOptimizerDurationChip" class="optimizer-chip">زمان تست: —</span>
@@ -2053,7 +2421,7 @@ HTML_UI = r"""<!DOCTYPE html>
               <span class="optimizer-panel-mark">ROUTE TESTS</span>
             </div>
             <div id="internetOptimizerRouteList" class="optimizer-route-list">
-              <div class="optimizer-empty">نتایج مسیر پس از اجرای تحلیل در این قسمت نمایش داده می‌شود.</div>
+              <div class="optimizer-empty">نتایج مسیر پس از شروع عملیات نمایش داده می‌شود</div>
             </div>
           </section>
           <section class="optimizer-panel">
@@ -2078,20 +2446,18 @@ HTML_UI = r"""<!DOCTYPE html>
               <span class="optimizer-panel-mark">FINDINGS</span>
             </div>
             <div id="internetOptimizerFindings" class="optimizer-findings">
-              <div class="optimizer-empty">پس از اتمام تست، مشکلات محلی، مسیر اینترنت و DNS به‌صورت جداگانه نمایش داده می‌شوند.</div>
+              <div class="optimizer-empty">یافته‌های اولیه و نتیجهٔ سنجش پس از بهینه‌سازی در این بخش نمایش داده می‌شوند</div>
             </div>
           </section>
           <section class="optimizer-panel">
             <div class="optimizer-panel-heading">
-              <div><div class="optimizer-panel-title">اصلاح پیشنهادی</div><div class="optimizer-panel-subtitle">اقدام فقط پس از اندازه‌گیری و تأیید شما اجرا می‌شود</div></div>
-              <span class="optimizer-panel-mark">SAFE ACTIONS</span>
+              <div><div class="optimizer-panel-title">اقدامات اجراشده</div><div class="optimizer-panel-subtitle">تنظیمات ویندوز متناسب با نتیجه سنجش اعمال و دوباره بررسی می‌شوند</div></div>
+              <span class="optimizer-panel-mark">AUTO OPTIMIZATION</span>
             </div>
-            <div id="internetOptimizerRecommendation" class="optimizer-empty">هنوز اصلاحی پیشنهاد نشده است.</div>
+            <div id="internetOptimizerActions" class="optimizer-action-list">
+              <div class="optimizer-empty">پس از شروع، عملیات واقعی و نتیجهٔ هر تغییر در این بخش ثبت می‌شود</div>
+            </div>
           </section>
-        </div>
-
-        <div class="optimizer-method-note">
-          <strong>نکتهٔ فنی:</strong> تست ICMP عمومی معادل مسیر سرور CS2 نیست و برخی روترها/ISPها پاسخ Ping را محدود می‌کنند. این ابزار آن وضعیت را با آزمون TCP تفکیک می‌کند. اگر افت بسته در سمت مودم، شلوغی Wi‑Fi یا مسیر ISP باشد، نرم‌افزار نمی‌تواند آن را با یک تنظیم ویندوزی حذف کند؛ در عوض محل محتمل مشکل و شواهد قابل پیگیری را نشان می‌دهد. تغییر DNS نیز معمولاً زمان پیدا کردن نام دامنه را بهبود می‌دهد، نه پینگ جریان بازیِ برقرارشده را.
         </div>
       </div>
 
@@ -2894,6 +3260,10 @@ HTML_UI = r"""<!DOCTYPE html>
   let internetOptimizerPollBusy = false;
   let internetOptimizerRenderedAt = null;
 
+  function optimizerCleanText(value) {
+    return String(value === null || value === undefined ? "" : value).trim().replace(/[.۔。]+$/u, "");
+  }
+
   function optimizerText(value, suffix = "") {
     if (value === null || value === undefined || value === "") return "—";
     const number = Number(value);
@@ -2902,7 +3272,7 @@ HTML_UI = r"""<!DOCTYPE html>
 
   function optimizerSetText(id, value) {
     const node = document.getElementById(id);
-    if (node) node.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+    if (node) node.textContent = value === null || value === undefined || value === "" ? "—" : optimizerCleanText(value);
   }
 
   function optimizerAppendStat(parent, value, label) {
@@ -2911,9 +3281,63 @@ HTML_UI = r"""<!DOCTYPE html>
     const strong = document.createElement("strong");
     strong.textContent = value;
     const small = document.createElement("small");
-    small.textContent = label;
+    small.textContent = optimizerCleanText(label);
     item.append(strong, small);
     parent.appendChild(item);
+  }
+
+  function optimizerMetricDisplay(value, suffix = "") {
+    if (value === null || value === undefined || value === "") return "—";
+    const n = Number(value);
+    return Number.isFinite(n) ? (suffix === "" ? String(Math.round(n)) : n.toFixed(1) + suffix) : "—";
+  }
+
+  function renderOptimizerBeforeAfter(report) {
+    const panel = document.getElementById("internetOptimizerBeforeAfter");
+    const grid = document.getElementById("internetOptimizerDeltaGrid");
+    if (!panel || !grid) return;
+    grid.replaceChildren();
+    const before = report.before_metrics || {};
+    const after = report.after_metrics || {};
+    if (!report.verification_completed || !report.after_metrics) {
+      panel.classList.remove("active");
+      return;
+    }
+    const items = [
+      ["سلامت اتصال", before.score, after.score, ""],
+      ["پینگ اینترنت", before.internet_ms, after.internet_ms, " ms"],
+      ["Packet Loss", before.packet_loss_pct, after.packet_loss_pct, "%"],
+      ["پاسخ DNS", before.dns_ms, after.dns_ms, " ms"]
+    ];
+    items.forEach(([label, oldValue, newValue, suffix]) => {
+      const tile = document.createElement("div");
+      tile.className = "optimizer-delta-item";
+      const caption = document.createElement("span");
+      caption.textContent = label;
+      const values = document.createElement("strong");
+      values.textContent = "قبل " + optimizerMetricDisplay(oldValue, suffix) + "  |  بعد " + optimizerMetricDisplay(newValue, suffix);
+      tile.append(caption, values);
+      grid.appendChild(tile);
+    });
+    panel.classList.add("active");
+  }
+
+  async function restoreAutomaticDns() {
+    const button = document.getElementById("restoreOptimizerDnsBtn");
+    if (button) button.disabled = true;
+    try {
+      const result = await window.pywebview.api.restore_optimizer_dns();
+      if (!result || !result.ok) {
+        notify(optimizerCleanText((result && result.msg) || "بازگردانی DNS انجام نشد"), true);
+        return;
+      }
+      notify("تنظیم DNS قبلی بازگردانی شد");
+      await startInternetOptimization();
+    } catch (error) {
+      notify("بازگردانی DNS قبلی ناموفق بود", true);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   function renderInternetOptimizerReport(report) {
@@ -2921,11 +3345,11 @@ HTML_UI = r"""<!DOCTYPE html>
     const score = Math.max(0, Math.min(100, Number(report.score || 0)));
     document.getElementById("internetOptimizerScore").textContent = String(score);
     document.getElementById("internetOptimizerScoreRing").style.setProperty("--score", score + "%");
-    optimizerSetText("internetOptimizerSummary", report.summary || "تحلیل شبکه تکمیل شد");
+    optimizerSetText("internetOptimizerSummary", report.summary || "بهینه‌سازی و سنجش مجدد تکمیل شد");
     optimizerSetText("internetOptimizerSummaryDetail",
-      report.findings && report.findings.length
-        ? report.findings.map(item => item.title).join(" · ")
-        : "وضعیت اتصال قابل قبول است");
+      report.optimization_summary || (report.findings && report.findings.length
+        ? report.findings.map(item => optimizerCleanText(item.title)).join(" · ")
+        : "وضعیت اتصال پس از اجرای تنظیمات دوباره اندازه‌گیری شد"));
     const qualityLabels = {
       good: ["پایدار", "good"],
       degraded: ["نیازمند بررسی", "warning"],
@@ -2967,10 +3391,11 @@ HTML_UI = r"""<!DOCTYPE html>
     optimizerSetText("internetOptimizerAdapterErrors",
       errorCount === null ? "پشتیبانی نشد" : errorCount + " / " + discardCount);
     const tcpChecks = Array.isArray(report.tcp_checks) ? report.tcp_checks : [];
+    const tcpAttempts = tcpChecks.reduce((sum, item) => sum + Number(item.attempts || 0), 0);
+    const tcpFailures = tcpChecks.reduce((sum, item) => sum + Number(item.failures || 0), 0);
     optimizerSetText("internetOptimizerTcpReachability",
-      tcpChecks.length
-        ? tcpChecks.filter(item => item.reachable).length + " از " + tcpChecks.length + " مقصد"
-        : "در این اسکن لازم نبود");
+      tcpAttempts ? (tcpAttempts - tcpFailures) + " از " + tcpAttempts + " تلاش" :
+        (tcpChecks.length ? tcpChecks.filter(item => item.reachable).length + " از " + tcpChecks.length + " مقصد" : "سنجش نشد"));
 
     const routeList = document.getElementById("internetOptimizerRouteList");
     routeList.replaceChildren();
@@ -2978,7 +3403,10 @@ HTML_UI = r"""<!DOCTYPE html>
     if (report.gateway_ip) routes.push({name:"Gateway", ip:report.gateway_ip, metric:gateway});
     (report.internet || []).forEach(row => routes.push({name:row.name,ip:row.target,metric:row}));
     if (!routes.length) {
-      routeList.innerHTML = '<div class="optimizer-empty">مقصد قابل اندازه‌گیری دریافت نشد.</div>';
+      const empty = document.createElement("div");
+      empty.className = "optimizer-empty";
+      empty.textContent = "مقصد قابل اندازه‌گیری دریافت نشد";
+      routeList.appendChild(empty);
     } else {
       routes.forEach(route => {
         const metric = route.metric || {};
@@ -3013,56 +3441,65 @@ HTML_UI = r"""<!DOCTYPE html>
       const copy = document.createElement("div");
       copy.className = "optimizer-finding-copy";
       const title = document.createElement("strong");
-      title.textContent = item.title || "یافتهٔ شبکه";
+      title.textContent = optimizerCleanText(item.title || "یافتهٔ شبکه");
       const detail = document.createElement("p");
-      detail.textContent = item.detail || "";
+      detail.textContent = optimizerCleanText(item.detail || "");
       copy.append(title, detail);
       row.append(bar, copy);
       findings.appendChild(row);
     });
     if (!report.findings || !report.findings.length) {
-      findings.innerHTML = '<div class="optimizer-empty">موردی برای نمایش وجود ندارد.</div>';
-    }
-
-    const recommendation = document.getElementById("internetOptimizerRecommendation");
-    recommendation.replaceChildren();
-    const dns = report.dns_recommendation;
-    if (dns) {
-      const card = document.createElement("div");
-      card.className = "optimizer-recommendation";
-      const title = document.createElement("strong");
-      title.textContent = "DNS سریع‌تر در همین تست: " + dns.name;
-      const description = document.createElement("p");
-      description.textContent = "پاسخ DNS اصلی: " + optimizerText(dns.measured_primary_ms, " ms") +
-        " · DNS دوم نیز پاسخ معتبر داده است. " + (dns.reason || "") +
-        ". جایگزینی فقط با تأیید شما انجام می‌شود.";
-      const button = document.createElement("button");
-      button.className = "btn btn-gold";
-      button.textContent = "اعمال DNS پیشنهادی";
-      button.onclick = () => applyInternetDnsRecommendation(dns.profile_id, dns.name);
-      card.append(title, description, button);
-      recommendation.appendChild(card);
-    }
-
-    const guidance = Array.isArray(report.recommendations) ? report.recommendations : [];
-    if (guidance.length) {
-      const list = document.createElement("div");
-      list.className = "optimizer-guidance-list";
-      guidance.forEach(message => {
-        const item = document.createElement("div");
-        item.className = "optimizer-guidance-item";
-        item.textContent = String(message);
-        list.appendChild(item);
-      });
-      recommendation.appendChild(list);
-    }
-
-    if (!dns && !guidance.length) {
       const empty = document.createElement("div");
       empty.className = "optimizer-empty";
-      empty.textContent = "در این تست، تغییر یا اصلاح مشخصی پیشنهاد نشد. اگر مسیر بازی همچنان مشکل دارد، نتیجهٔ اختصاصی سرور بازی را نیز باید اندازه‌گیری کرد.";
-      recommendation.appendChild(empty);
+      empty.textContent = "موردی برای نمایش وجود ندارد";
+      findings.appendChild(empty);
     }
+
+    const actionsPanel = document.getElementById("internetOptimizerActions");
+    actionsPanel.replaceChildren();
+    const actions = Array.isArray(report.optimization_actions) ? report.optimization_actions : [];
+    const statusLabels = {
+      applied: "اعمال شد",
+      already: "از قبل فعال",
+      unchanged: "بدون تغییر",
+      skipped: "اجرا نشد",
+      failed: "ناموفق"
+    };
+    actions.forEach(action => {
+      const status = String(action.status || "info");
+      const row = document.createElement("div");
+      row.className = "optimizer-action-row " + status;
+      const bar = document.createElement("span");
+      bar.className = "optimizer-action-bar";
+      const copy = document.createElement("div");
+      copy.className = "optimizer-action-copy";
+      const title = document.createElement("strong");
+      title.textContent = optimizerCleanText(action.title || "عملیات شبکه");
+      const detail = document.createElement("p");
+      detail.textContent = optimizerCleanText(action.detail || "");
+      const state = document.createElement("span");
+      state.className = "optimizer-action-state";
+      state.textContent = statusLabels[status] || "ثبت شد";
+      copy.append(title, detail);
+      row.append(bar, copy, state);
+      actionsPanel.appendChild(row);
+    });
+    if (!actions.length) {
+      const empty = document.createElement("div");
+      empty.className = "optimizer-empty";
+      empty.textContent = "هیچ تغییری روی تنظیمات ویندوز لازم نبود";
+      actionsPanel.appendChild(empty);
+    }
+    if (report.dns_backup_available) {
+      const restoreButton = document.createElement("button");
+      restoreButton.id = "restoreOptimizerDnsBtn";
+      restoreButton.className = "btn optimizer-action-restore";
+      restoreButton.textContent = "بازگردانی DNS قبلی";
+      restoreButton.onclick = restoreAutomaticDns;
+      actionsPanel.appendChild(restoreButton);
+    }
+
+    renderOptimizerBeforeAfter(report);
     internetOptimizerRenderedAt = report.measured_at || Date.now();
   }
 
@@ -3074,22 +3511,35 @@ HTML_UI = r"""<!DOCTYPE html>
       const panel = document.getElementById("internetOptimizerProgressPanel");
       const progress = Math.max(0, Math.min(100, Number(state.progress || 0)));
       const running = !!state.running;
+      const hero = document.querySelector(".optimizer-hero");
+      if (hero) hero.classList.toggle("optimizing", running);
       panel.classList.toggle("active", running || !!state.result || !!state.error || state.phase === "cancelled");
       document.getElementById("internetOptimizerProgressFill").style.width = progress + "%";
       optimizerSetText("internetOptimizerProgressValue", progress + "%");
-      optimizerSetText("internetOptimizerPhase", state.phase === "complete" ? "تحلیل تکمیل شد" :
-        state.phase === "failed" ? "تحلیل ناموفق بود" :
-        state.phase === "cancelled" ? "تحلیل متوقف شد" : "در حال تحلیل شبکه");
-      optimizerSetText("internetOptimizerProgressMessage", state.error || state.message || "در حال بررسی…");
+      const phases = {
+        starting: "در حال آماده‌سازی",
+        adapter: "در حال شناسایی کارت شبکه",
+        diagnosis: "در حال اندازه‌گیری مسیر اینترنت",
+        local: "در حال بررسی کیفیت ارتباط محلی",
+        reachability: "در حال سنجش دسترسی اینترنت",
+        dns: "در حال سنجش DNS",
+        optimizing: "در حال اعمال تنظیمات بهینه‌سازی",
+        verifying: "در حال اندازه‌گیری مجدد اتصال",
+        complete: "بهینه‌سازی تکمیل شد",
+        failed: "اجرای بهینه‌سازی ناموفق بود",
+        cancelled: "عملیات متوقف شد"
+      };
+      optimizerSetText("internetOptimizerPhase", phases[state.phase] || (running ? "در حال اجرای بهینه‌سازی" : "عملیات پایان یافت"));
+      optimizerSetText("internetOptimizerProgressMessage", state.error || state.message || "در حال بررسی");
       document.getElementById("internetOptimizerStartBtn").disabled = running;
       document.getElementById("internetOptimizerCancelBtn").style.display = running ? "inline-flex" : "none";
       if (!running && state.result) renderInternetOptimizerReport(state.result);
       if (!running && internetOptimizerPollTimer) {
         clearInterval(internetOptimizerPollTimer);
         internetOptimizerPollTimer = null;
-        if (state.result) notify("تحلیل هوشمند اینترنت تکمیل شد");
-        else if (state.error) notify(state.error, true);
-        else if (state.phase === "cancelled") notify("تحلیل شبکه متوقف شد");
+        if (state.result) notify("بهینه‌سازی و سنجش مجدد تکمیل شد");
+        else if (state.error) notify(optimizerCleanText(state.error), true);
+        else if (state.phase === "cancelled") notify("عملیات متوقف شد");
       }
     } catch (error) {
       console.debug("Internet optimizer status is temporarily unavailable.", error);
@@ -3105,25 +3555,29 @@ HTML_UI = r"""<!DOCTYPE html>
   async function startInternetOptimization() {
     const button = document.getElementById("internetOptimizerStartBtn");
     if (button.disabled) return;
+    const hero = document.querySelector(".optimizer-hero");
+    if (hero) hero.classList.add("optimizing");
     button.disabled = true;
     document.getElementById("internetOptimizerProgressPanel").classList.add("active");
     document.getElementById("internetOptimizerProgressFill").style.width = "1%";
     optimizerSetText("internetOptimizerProgressValue", "1%");
     optimizerSetText("internetOptimizerPhase", "در حال آماده‌سازی");
-    optimizerSetText("internetOptimizerProgressMessage", "در حال شروع سنجش Gateway، اینترنت و DNS…");
+    optimizerSetText("internetOptimizerProgressMessage", "در حال سنجش مسیر و آماده‌سازی تنظیمات خودکار");
     try {
       const response = await window.pywebview.api.start_internet_optimization();
       if (!response || !response.ok) {
         button.disabled = false;
-        notify((response && response.msg) || "شروع تحلیل شبکه ناموفق بود", true);
+        if (hero) hero.classList.remove("optimizing");
+        notify(optimizerCleanText((response && response.msg) || "شروع بهینه‌سازی ناموفق بود"), true);
         return;
       }
       if (internetOptimizerPollTimer) clearInterval(internetOptimizerPollTimer);
-      internetOptimizerPollTimer = setInterval(pollInternetOptimization, 650);
+      internetOptimizerPollTimer = setInterval(pollInternetOptimization, 500);
       await pollInternetOptimization();
     } catch (error) {
       button.disabled = false;
-      notify("ارتباط با موتور تحلیل اینترنت برقرار نشد", true);
+      if (hero) hero.classList.remove("optimizing");
+      notify("ارتباط با موتور بهینه‌سازی اینترنت برقرار نشد", true);
     }
   }
 
@@ -3134,25 +3588,6 @@ HTML_UI = r"""<!DOCTYPE html>
       else notify("درخواست توقف تحلیل ثبت شد");
     } catch (error) {
       notify("ارسال درخواست توقف تحلیل ناموفق بود", true);
-    }
-  }
-
-  async function applyInternetDnsRecommendation(profileId, profileName) {
-    const accepted = window.confirm(
-      "DNS کارت شبکه با " + profileName + " جایگزین می‌شود.\n" +
-      "این تغییر روی DNS فعلی و احتمالاً سرویس‌های نام دامنهٔ شبکه اثر دارد، اما تضمینی برای کاهش پینگ سرور بازی نیست. ادامه می‌دهید؟"
-    );
-    if (!accepted) return;
-    try {
-      const result = await window.pywebview.api.apply_internet_dns_recommendation(profileId);
-      if (!result || !result.ok) {
-        notify((result && result.msg) || "اعمال DNS پیشنهادی ناموفق بود", true);
-        return;
-      }
-      notify(result.msg || "DNS پیشنهادی اعمال شد؛ در حال سنجش دوباره…");
-      await startInternetOptimization();
-    } catch (error) {
-      notify("اعمال DNS پیشنهادی انجام نشد", true);
     }
   }
 
@@ -3727,38 +4162,210 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             })
 
     def _run_internet_optimizer_worker(self):
+        """Diagnose, apply only measured safe Windows fixes, then verify the real result."""
         try:
+            def publish_scan_progress(update, start, span, phase):
+                value = start + int(max(0, min(100, int(update.get("progress") or 0))) * span / 100)
+                self._update_internet_optimizer_progress({
+                    "phase": phase,
+                    "progress": value,
+                    "message": str(update.get("message") or ""),
+                })
+
             self._update_internet_optimizer_progress({
                 "phase": "adapter", "progress": 3,
-                "message": "در حال خواندن وضعیت واقعی کارت شبکه…",
+                "message": "در حال شناسایی مسیر فعال اینترنت",
             })
             overview = self.network_overview()
             if not overview.get("ok"):
                 raise RuntimeError(overview.get("msg") or "اطلاعات کارت شبکه دریافت نشد")
 
-            engine = InternetOptimizer(
+            first_engine = InternetOptimizer(
                 command_runner=run_hidden,
-                progress_callback=self._update_internet_optimizer_progress,
+                progress_callback=lambda update: publish_scan_progress(update, 7, 42, "diagnosis"),
                 cancel_event=self._internet_optimizer_cancel,
             )
-            result = engine.diagnose(overview)
+            initial = first_engine.diagnose(overview)
+            if initial.get("cancelled") or self._internet_optimizer_cancel.is_set():
+                with self._internet_optimizer_lock:
+                    self._internet_optimizer_state.update({
+                        "running": False, "progress": 100, "phase": "cancelled",
+                        "message": "بررسی متوقف شد", "result": None, "error": "",
+                        "updated_at": int(time.time()),
+                    })
+                return
+            if not initial.get("ok"):
+                raise RuntimeError(initial.get("msg") or "اندازه‌گیری اولیه شبکه ناموفق بود")
+
+            def metric_snapshot(report):
+                gateway = report.get("gateway") or {}
+                dns_rows = [
+                    row for row in (report.get("dns_tests") or [])
+                    if row.get("ok") and row.get("rcode") == 0 and row.get("latency_ms") is not None
+                ]
+                dns_ms = min((float(row["latency_ms"]) for row in dns_rows), default=None)
+                return {
+                    "score": report.get("score"),
+                    "gateway_ms": gateway.get("avg_ms"),
+                    "internet_ms": report.get("internet_median_ms"),
+                    "packet_loss_pct": report.get("packet_loss_median_pct"),
+                    "dns_ms": round(dns_ms, 1) if dns_ms is not None else None,
+                }
+
+            before_metrics = metric_snapshot(initial)
+            finding_ids = {str(item.get("id") or "") for item in (initial.get("findings") or [])}
+            local_issue = bool(finding_ids & {"local_link_quality", "weak_wifi_signal", "adapter_errors"})
+            dns_issue = "dns_resolver_slow" in finding_ids
+            dns_profile = initial.get("dns_recommendation") or {}
+            profile_id = str(dns_profile.get("profile_id") or "")
+            is_wifi = bool((initial.get("wifi") or {}).get("is_wifi"))
+            actions = []
+
+            if self._internet_optimizer_cancel.is_set():
+                with self._internet_optimizer_lock:
+                    self._internet_optimizer_state.update({
+                        "running": False, "progress": 100, "phase": "cancelled",
+                        "message": "بررسی متوقف شد", "result": None, "error": "",
+                        "updated_at": int(time.time()),
+                    })
+                return
+
+            self._update_internet_optimizer_progress({
+                "phase": "optimizing", "progress": 56,
+                "message": "در حال اعمال تنظیمات امن و متناسب با نتیجه سنجش",
+            })
+            optimize_request = {
+                "action": "optimize",
+                "adapter": str(overview.get("adapter") or self.adapter or ""),
+                "is_wifi": is_wifi,
+                "fix_adapter_power": local_issue,
+                "flush_dns": dns_issue,
+                "repair_dns": bool(dns_issue and profile_id),
+                "dns_profile_id": profile_id,
+                "game_priority": True,
+            }
+            try:
+                if is_admin():
+                    optimize_result = _execute_dns_action(optimize_request)
+                else:
+                    optimize_result = self._launch_privileged_dns_request(optimize_request)
+                returned_actions = (optimize_result or {}).get("actions") or []
+                if isinstance(returned_actions, dict):
+                    returned_actions = [returned_actions]
+                if isinstance(returned_actions, list):
+                    actions.extend(item for item in returned_actions if isinstance(item, dict))
+                if not (optimize_result or {}).get("ok"):
+                    actions.append({
+                        "id": "windows_optimize",
+                        "title": "تنظیمات بهینه‌سازی ویندوز",
+                        "status": "failed",
+                        "detail": str((optimize_result or {}).get("msg") or "اجرای تنظیمات ویندوز ناموفق بود"),
+                    })
+            except Exception as exc:
+                logging.exception("Automatic network optimization request failed")
+                actions.append({
+                    "id": "windows_optimize",
+                    "title": "تنظیمات بهینه‌سازی ویندوز",
+                    "status": "failed",
+                    "detail": f"اجرای تنظیمات ویندوز ناموفق بود ({type(exc).__name__})",
+                })
+
+            if dns_issue and not profile_id:
+                actions.append({
+                    "id": "dns",
+                    "title": "DNS فعلی شبکه",
+                    "status": "skipped",
+                    "detail": "DNS مشکل داشت، اما هیچ جفت DNS جایگزین با پاسخ معتبر تأیید نشد؛ تنظیمات فعلی تغییر نکرد",
+                })
+            elif not dns_issue:
+                actions.append({
+                    "id": "dns",
+                    "title": "DNS فعلی شبکه",
+                    "status": "unchanged",
+                    "detail": "پاسخ DNS فعلی مناسب است؛ تنظیمات بدون تغییر حفظ شد",
+                })
+            self._update_internet_optimizer_progress({
+                "phase": "verifying", "progress": 63,
+                "message": "در حال سنجش دوباره اتصال پس از اعمال تنظیمات",
+            })
+            refreshed_overview = self.network_overview()
+            if not refreshed_overview.get("ok"):
+                refreshed_overview = overview
+            # Once Windows settings have been changed, finish the verification even if
+            # the user cancels the initial scan; this records the actual final state.
+            verify_engine = InternetOptimizer(
+                command_runner=run_hidden,
+                progress_callback=lambda update: publish_scan_progress(update, 64, 34, "verifying"),
+                cancel_event=threading.Event(),
+            )
+            verified = verify_engine.diagnose(refreshed_overview)
+            if verified.get("cancelled") or self._internet_optimizer_cancel.is_set():
+                with self._internet_optimizer_lock:
+                    self._internet_optimizer_state.update({
+                        "running": False, "progress": 100, "phase": "cancelled",
+                        "message": "بررسی متوقف شد", "result": None, "error": "",
+                        "updated_at": int(time.time()),
+                    })
+                return
+            if not verified.get("ok"):
+                logging.warning("Post-optimization verification failed; preserving the initial measured report")
+                result = initial
+                result["verification_completed"] = False
+                result["optimization_summary"] = "تنظیمات اجرا شدند، اما اندازه‌گیری مجدد تکمیل نشد"
+                result["after_metrics"] = None
+                actions.append({
+                    "id": "verification",
+                    "title": "سنجش مجدد اتصال",
+                    "status": "failed",
+                    "detail": str(verified.get("msg") or "اندازه‌گیری مجدد ناموفق بود"),
+                })
+            else:
+                result = verified
+                result["verification_completed"] = True
+                result["after_metrics"] = metric_snapshot(verified)
+                result["optimization_summary"] = "عملیات ویندوز اجرا شد و نتیجه اتصال دوباره اندازه‌گیری شد"
+
+            result["before_metrics"] = before_metrics
+            result["optimization_actions"] = actions
+            result["optimization_attempted"] = True
+            result["optimization_applied_count"] = sum(
+                1 for item in actions if item.get("status") == "applied"
+            )
+            result["optimization_failed_count"] = sum(
+                1 for item in actions if item.get("status") == "failed"
+            )
+            adapter_name = str(overview.get("adapter") or self.adapter or "")
+            dns_backup_path = Path(USER_DATA_DIR) / "internet_optimizer_dns_backup.json"
+            try:
+                dns_backup = json.loads(dns_backup_path.read_text(encoding="utf-8")) if dns_backup_path.is_file() else {}
+                persistent_dns_backup = isinstance(dns_backup.get("adapters"), dict) and isinstance(
+                    dns_backup["adapters"].get(adapter_name), dict
+                )
+            except (OSError, ValueError, json.JSONDecodeError):
+                persistent_dns_backup = False
+            result["dns_backup_available"] = persistent_dns_backup
+            result["initial_findings"] = initial.get("findings") or []
+            result.pop("recommendations", None)
+            result.pop("measurement_note", None)
+
             with self._internet_optimizer_lock:
                 self._internet_optimizer_state.update({
                     "running": False,
-                    "progress": 100 if result.get("ok") else self._internet_optimizer_state.get("progress", 0),
-                    "phase": "cancelled" if result.get("cancelled") else ("complete" if result.get("ok") else "failed"),
-                    "message": result.get("msg") or result.get("summary") or "تحلیل شبکه تکمیل شد",
-                    "result": result if result.get("ok") else None,
-                    "error": "" if result.get("ok") or result.get("cancelled") else str(result.get("msg") or "تحلیل شبکه ناموفق بود"),
+                    "progress": 100,
+                    "phase": "complete",
+                    "message": result.get("optimization_summary") or "بهینه‌سازی و سنجش مجدد انجام شد",
+                    "result": result,
+                    "error": "",
                     "updated_at": int(time.time()),
                 })
+            self._connection_refresh_requested.set()
         except Exception as exc:
             logging.exception("Internet optimization analysis failed")
             with self._internet_optimizer_lock:
                 self._internet_optimizer_state.update({
                     "running": False,
                     "phase": "failed",
-                    "message": "تحلیل شبکه با خطا متوقف شد",
+                    "message": "اجرای بهینه‌سازی شبکه با خطا متوقف شد",
                     "error": f"{type(exc).__name__}: {exc}",
                     "updated_at": int(time.time()),
                 })
@@ -3801,37 +4408,25 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
         """Ask the current diagnostic worker to stop between bounded network probes."""
         with self._internet_optimizer_lock:
             if not self._internet_optimizer_state.get("running"):
-                return {"ok": False, "msg": "تحلیلی در حال اجرا نیست"}
+                return {"ok": False, "msg": "عملیاتی در حال اجرا نیست"}
+            phase = str(self._internet_optimizer_state.get("phase") or "")
+            if phase in ("optimizing", "verifying"):
+                return {"ok": False, "msg": "تغییرات اعمال شده‌اند؛ سنجش نهایی برای ثبت نتیجه ادامه پیدا می‌کند"}
             self._internet_optimizer_cancel.set()
-            self._internet_optimizer_state["message"] = "درخواست توقف ثبت شد…"
-        return {"ok": True, "msg": "درخواست توقف تحلیل ثبت شد"}
+            self._internet_optimizer_state["message"] = "درخواست توقف ثبت شد"
+        return {"ok": True, "msg": "درخواست توقف ثبت شد"}
 
-    def apply_internet_dns_recommendation(self, profile_id: str):
-        """Apply only a DNS pair measured and recommended by the most recent completed scan."""
+    def restore_optimizer_dns(self):
+        """Restore the adapter DNS settings captured before an automatic DNS repair."""
         if sys.platform != "win32":
-            return {"ok": False, "msg": "تغییر DNS فقط در ویندوز در دسترس است"}
-        with self._internet_optimizer_lock:
-            if self._internet_optimizer_state.get("running"):
-                return {"ok": False, "msg": "تا پایان تحلیل، امکان تغییر DNS وجود ندارد"}
-            result = self._internet_optimizer_state.get("result") or {}
-            recommendation = result.get("dns_recommendation") or {}
-        profile = DNS_PROFILES.get(str(profile_id or ""))
-        if not profile or recommendation.get("profile_id") != profile["id"]:
-            return {"ok": False, "msg": "پیشنهاد DNS معتبر یا مربوط به آخرین تحلیل نیست"}
-        measured_at = int(result.get("measured_at") or 0)
-        if not measured_at or time.time() - measured_at > 900:
-            return {"ok": False, "msg": "نتیجه تحلیل قدیمی است؛ ابتدا دوباره شبکه را بررسی کنید"}
-        if not is_admin() and _DNS_WORKER_START_ERROR:
-            return {"ok": False, "msg": _DNS_WORKER_START_ERROR}
-        applied = self.connect_dns(profile["name"], profile["primary"], profile["secondary"])
-        if applied.get("ok"):
+            return {"ok": False, "msg": "بازگردانی DNS فقط در ویندوز در دسترس است"}
+        if not self._adapter_ready.wait(timeout=2.5):
+            return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است"}
+        request = {"action": "restore_optimizer_dns", "adapter": self.adapter}
+        restored = _execute_dns_action(request) if is_admin() else self._launch_privileged_dns_request(request)
+        if restored.get("ok"):
             self._connection_refresh_requested.set()
-            logging.info(
-                "Applied user-approved DNS recommendation %s after measured latency of %.1fms",
-                profile["id"], float(recommendation.get("measured_primary_ms") or 0),
-            )
-        return applied
-
+        return restored
 
     @staticmethod
     def _is_certificate_verification_error(exc):
