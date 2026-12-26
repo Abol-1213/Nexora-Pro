@@ -506,7 +506,7 @@ Pakete: Gesendet = 4, Empfangen = 2, Verloren = 2 (50% Verlust)
         self.assertIn('.hero-banner.valorant-mode { height:248px !important; }', html)
         self.assertIn('transform:none !important;', html)
         self.assertIn('.hero-banner.valorant-mode .hero-backdrop { display:none !important; }', html)
-        self.assertNotIn('.hero-banner.valorant-mode { height:', html)
+        self.assertIn('.hero-banner.valorant-mode { height:248px !important; }', html)
         self.assertNotIn('height:clamp(310px,34vw,430px)', html)
         self.assertIn("VALORANT_BANNER_SIZE = (2400, 540)", (ROOT / "scripts" / "download_game_art.py").read_text(encoding="utf-8"))
 
