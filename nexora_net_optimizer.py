@@ -2,6 +2,7 @@ import base64
 import concurrent.futures
 import ctypes
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -59,7 +60,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.6"
+APP_VERSION = "1.2.7"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -366,6 +367,24 @@ def identify_dns_profile(dns_value: str) -> str:
         if primary in addresses:
             candidates.append(server["name"])
     return candidates[0] if candidates else "DNS مودم / سفارشی"
+
+
+def dns_resolver_addresses(dns_value: str):
+    """Return unique, usable IPv4/IPv6 DNS resolver addresses in Windows priority order."""
+    addresses = []
+    for token in re.split(r"[\s,;]+", str(dns_value or "").strip()):
+        if not token:
+            continue
+        try:
+            parsed = ipaddress.ip_address(token.strip("[]"))
+        except ValueError:
+            continue
+        if parsed.is_unspecified or parsed.is_loopback or parsed.is_multicast or parsed.is_link_local:
+            continue
+        address = str(parsed)
+        if address not in addresses:
+            addresses.append(address)
+    return addresses
 
 
 def init_db():
@@ -734,6 +753,7 @@ HTML_UI = r"""<!DOCTYPE html>
      border: 1px solid rgba(255,255,255,.08);
    }
   .game-item:hover, .game-item.selected { background: var(--gold-soft); border-color: rgba(250,204,21,.4); color: var(--gold); }
+  .game-item-count { margin-right:auto; flex:0 0 auto; padding:4px 8px; border:1px solid rgba(250,204,21,.18); border-radius:999px; background:rgba(250,204,21,.08); color:#f8d978; font-size:10px; font-weight:850; white-space:nowrap; }
 
   .scan-bar {
     display: none; position: relative; overflow: hidden;
@@ -1059,7 +1079,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .settings-eyebrow { display:inline-flex; align-items:center; gap:8px; padding:5px 9px; border:1px solid rgba(250,204,21,.2); border-radius:7px; background:linear-gradient(90deg,rgba(250,204,21,.12),rgba(250,204,21,.025)); color:#f6d47b !important; letter-spacing:1.7px !important; }
   .settings-heading .settings-title { color:#fff0bd; text-shadow:0 3px 18px rgba(250,204,21,.09); }
   .settings-heading .settings-description { color:#aab4c4; }
-  .hero-meta-card { direction:rtl; text-align:right !important; display:grid; gap:7px; min-width:190px; padding:13px 16px; border-radius:13px; color:#f8fafc !important; font-size:12px; font-weight:750; line-height:1.8; background:linear-gradient(145deg,rgba(5,8,14,.91),rgba(8,12,20,.78)); border:1px solid rgba(255,218,133,.4); box-shadow:0 10px 28px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08); text-shadow:0 1px 3px #000; backdrop-filter:blur(8px); }
+  .hero-meta-card { direction:rtl; text-align:right !important; display:grid; gap:7px; min-width:190px; padding:13px 16px; border-radius:13px; color:#f8fafc !important; font-size:12px; font-weight:750; line-height:1.8; background:linear-gradient(145deg,rgba(5,8,14,.91),rgba(8,12,20,.78)); border:1px solid rgba(255,218,133,.4); box-shadow:0 10px 28px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08); text-shadow:0 1px 3px #000; backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
   .hero-meta-card b { color:#ffe08a !important; font-size:13px; }
   /* VALORANT art framing only: keep the exact same 248px hero size and cover behavior as every other game. */
   /* VALORANT art is pre-framed to the standard banner ratio; keep the same 248px frame and cover scale as other games. */
@@ -1111,7 +1131,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .connection-chart-wrap { position:relative; height:126px; margin-top:8px; }
   .connection-chart-wrap svg { display:block; width:100%; height:100%; overflow:visible; }
   .connection-chart-grid { fill:none; stroke:rgba(148,163,184,.13); stroke-width:1; stroke-dasharray:3 7; }
-  #connectionChartLine { filter:drop-shadow(0 0 5px rgba(53,214,161,.28)); }
+  #connectionChartLine { filter:none; }
   .connection-chart-empty { position:absolute; inset:0; display:grid; place-items:center; color:#75869b; font-size:9px; text-align:center; pointer-events:none; }
   .connection-chart-empty.hidden { display:none; }
   .connection-chart-foot { display:flex; justify-content:space-between; gap:12px; color:#728197; font-size:8px; }
@@ -1120,7 +1140,16 @@ HTML_UI = r"""<!DOCTYPE html>
   .nav > span { position:relative; z-index:1; }
   .nav:hover::after { transform:translateX(-125%); }
   .nav:hover:not(.active) { transform:translateX(-4px) scale(1.012); background:linear-gradient(95deg,rgba(255,255,255,.055),rgba(255,255,255,.018)); border-color:rgba(255,255,255,.09); box-shadow:0 8px 20px rgba(0,0,0,.16); }
-  .nav:hover .nav-icon { transform:translateY(-2px) rotate(-4deg); box-shadow:0 6px 15px rgba(0,0,0,.2); }
+  .nav:hover .nav-icon { transform:translateY(-2px) scale(1.05); box-shadow:0 6px 15px rgba(0,0,0,.2); }
+  .nav > span:last-child { transition:transform .28s ease,color .28s ease; }
+  .nav:hover > span:last-child { transform:translateX(-3px); color:#fff4c9; }
+  .nav .nav-icon svg { transform-origin:50% 50%; }
+  .nav:hover .nav-icon-settings svg { animation:settingsGearHover .62s cubic-bezier(.2,.8,.2,1) both; }
+  .nav:hover .nav-icon-games svg { animation:gamePadHover .48s ease both; }
+  .nav:hover .nav-icon-about svg { animation:aboutInfoHover .48s ease both; }
+  @keyframes settingsGearHover { 0% { transform:rotate(0) scale(1); } 55% { transform:rotate(54deg) scale(1.12); } 100% { transform:rotate(90deg) scale(1); } }
+  @keyframes gamePadHover { 0%,100% { transform:translateY(0) rotate(0); } 32% { transform:translateY(-2px) rotate(-8deg); } 68% { transform:translateY(-1px) rotate(5deg); } }
+  @keyframes aboutInfoHover { 0%,100% { transform:scale(1); } 50% { transform:scale(1.16) rotate(8deg); } }
   .nav.active::before { content:""; position:absolute; right:0; top:9px; bottom:9px; width:3px; border-radius:5px; background:linear-gradient(180deg,#fff1ad,#d5a12b,#49c8ed); box-shadow:0 0 12px rgba(250,204,21,.38); }
   .nav:active { transform:scale(.985); }
   #connBadge[data-state="online"] { border-color:rgba(52,211,153,.3); background:linear-gradient(135deg,rgba(34,197,94,.12),rgba(20,24,33,.95)); }
@@ -1128,7 +1157,10 @@ HTML_UI = r"""<!DOCTYPE html>
   #connBadge[data-state="offline"] { border-color:rgba(248,113,113,.3); }
   @media(max-width:980px) { .connection-monitor-grid { grid-template-columns:1fr; } }
   @media(max-width:700px) { .connection-monitor { padding:13px; } .connection-monitor-heading { align-items:flex-start; } .connection-facts { grid-template-columns:1fr; } .connection-chart-heading { align-items:flex-start; flex-direction:column; } .connection-chart-foot { flex-direction:column; gap:4px; } }
-  @media(prefers-reduced-motion:reduce) { .nav,.nav::after,.nav-icon,.connection-refresh-btn { transition:none !important; } .nav:hover .nav-icon,.connection-refresh-btn:hover { transform:none !important; } }
+  @media(prefers-reduced-motion:reduce) {
+    .nav,.nav::after,.nav-icon,.nav > span:last-child,.connection-refresh-btn { transition:none !important; }
+    .nav:hover .nav-icon,.nav:hover .nav-icon svg,.nav:hover > span:last-child,.connection-refresh-btn:hover { transform:none !important; animation:none !important; }
+  }
 
 </style>
 </head>
@@ -1185,7 +1217,7 @@ HTML_UI = r"""<!DOCTYPE html>
               <div class="hero-title" id="gameHeroTitle">Counter-Strike 2</div>
             </div>
             <div class="hero-meta-card">
-              <div>تعداد سرورها: <b id="serverCount">8</b></div>
+              <div>تعداد سرورهای بازی: <b id="serverCount">CS2 : 8</b></div>
               <div>حالت انتخاب: <b>Smart Score</b></div>
             </div>
           </div>
@@ -1229,7 +1261,7 @@ HTML_UI = r"""<!DOCTYPE html>
               <div class="connection-facts">
                 <div><span>کارت شبکه</span><strong id="connectionAdapterName">—</strong></div>
                 <div><span>سرعت لینک</span><strong id="connectionLinkSpeed">—</strong></div>
-                <div><span>پینگ اینترنت</span><strong id="connectionPingValue">—</strong></div>
+                <div><span>زمان پاسخ DNS</span><strong id="connectionPingValue">—</strong></div>
               </div>
               <div class="connection-dns-card">
                 <span>DNS فعال ویندوز</span>
@@ -1239,11 +1271,11 @@ HTML_UI = r"""<!DOCTYPE html>
             </div>
             <div class="connection-chart-panel">
               <div class="connection-chart-heading">
-                <div><strong>نمودار کیفیت اتصال</strong><small>پاسخ به 1.1.1.1 · تاریخچه زنده</small></div>
+                <div><strong>نمودار کیفیت اتصال</strong><small id="connectionChartTarget">در انتظار سرور DNS فعال · تاریخچه زنده</small></div>
                 <span id="connectionLastUpdated">در انتظار اولین نمونه</span>
               </div>
               <div class="connection-chart-wrap">
-                <svg id="connectionHistoryChart" viewBox="0 0 800 160" preserveAspectRatio="none" role="img" aria-label="نمودار تاریخچه پینگ اینترنت">
+                <svg id="connectionHistoryChart" viewBox="0 0 800 160" preserveAspectRatio="none" role="img" aria-label="نمودار تاریخچه زمان پاسخ DNS">
                   <defs>
                     <linearGradient id="connectionAreaGradient" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stop-color="#35d6a1" stop-opacity=".28"/>
@@ -1264,7 +1296,7 @@ HTML_UI = r"""<!DOCTYPE html>
               </div>
               <div class="connection-chart-foot">
                 <span>پایدارتر: خط پایین‌تر</span>
-                <span>این نمودار پینگ مسیر بازی را اندازه نمی‌گیرد</span>
+                <span>زمان پاسخ DNS سرور فعال؛ نه پینگ مسیر واقعی بازی</span>
               </div>
             </div>
           </div>
@@ -1496,11 +1528,7 @@ HTML_UI = r"""<!DOCTYPE html>
 
   function toggleDrop(e) {
     e.stopPropagation();
-    const menu = document.getElementById("gamesDrop");
-    menu.classList.toggle("open");
-    if (menu.classList.contains("open")) {
-      Object.keys(gamesMeta).forEach(key => loadGameArtwork(key).catch(() => {}));
-    }
+    document.getElementById("gamesDrop").classList.toggle("open");
   }
   document.addEventListener("click", () => document.getElementById("gamesDrop").classList.remove("open"));
 
@@ -1575,7 +1603,7 @@ HTML_UI = r"""<!DOCTYPE html>
     }
     document.getElementById("gameHeroTag").textContent = g.tag;
     document.getElementById("gameHeroTitle").textContent = g.title;
-    document.getElementById("serverCount").textContent = g.count;
+    document.getElementById("serverCount").textContent = key.toUpperCase() + " : " + g.count;
     document.querySelectorAll(".game-item").forEach(i => i.classList.toggle("selected", i.dataset.key === key));
   }
 
@@ -1642,7 +1670,12 @@ HTML_UI = r"""<!DOCTYPE html>
       };
       const label = document.createElement("span");
       label.textContent = g.title;
-      btn.append(img, label);
+      const count = document.createElement("small");
+      count.className = "game-item-count";
+      count.textContent = g.count + " سرور";
+      btn.append(img, label, count);
+      btn.addEventListener("mouseenter", () => loadGameArtwork(key).catch(() => {}), { once: true });
+      btn.addEventListener("focus", () => loadGameArtwork(key).catch(() => {}), { once: true });
       btn.onclick = () => pickGame(key);
       menu.appendChild(btn);
       if (g.art) img.src = g.art; // Other large artworks are fetched only after the user opens the game menu.
@@ -1653,7 +1686,7 @@ HTML_UI = r"""<!DOCTYPE html>
 
   function renderTable(targetId, rows, vip) {
     const tb = document.getElementById(targetId);
-    tb.innerHTML = "";
+    const fragment = document.createDocumentFragment();
     rows.forEach((r, idx) => {
       const tr = document.createElement("tr");
       if (idx === 0) tr.className = "top-row";
@@ -1662,8 +1695,9 @@ HTML_UI = r"""<!DOCTYPE html>
         <td><b>${r.name}</b>${tierBadge}<br><small style="color:var(--muted)">${r.primary}</small></td>
         <td>${r.avg} ms</td><td>${r.jitter} ms</td><td>${r.loss}%</td>
         <td><button class="btn ${vip ? "btn-gold" : ""}" onclick="connectDns('${r.name}','${r.primary}','${r.secondary}')">اتصال</button></td>`;
-      tb.appendChild(tr);
+      fragment.appendChild(tr);
     });
+    tb.replaceChildren(fragment);
 
     if (!vip) {
       const best = rows.find(row =>
@@ -1700,7 +1734,7 @@ HTML_UI = r"""<!DOCTYPE html>
   }
 
   function nextFrame() {
-    return new Promise(r => requestAnimationFrame(() => setTimeout(r, 60)));
+    return new Promise(resolve => requestAnimationFrame(resolve));
   }
 
   async function scanGame() {
@@ -1835,6 +1869,9 @@ HTML_UI = r"""<!DOCTYPE html>
         data.latency_ms === null || data.latency_ms === undefined ? "—" : Number(data.latency_ms).toFixed(1) + " ms";
       document.getElementById("connectionDnsName").textContent = data.dns_profile || "DNS شناسایی نشده";
       document.getElementById("connectionDnsAddresses").textContent = data.dns || "DNS فعلی دریافت نشد";
+      document.getElementById("connectionChartTarget").textContent = data.probe_host
+        ? "سرور DNS فعال · " + data.probe_host
+        : "سرور DNS فعال شناسایی نشد";
       document.getElementById("connectionLastUpdated").textContent = data.updated_at
         ? new Date(Number(data.updated_at) * 1000).toLocaleTimeString()
         : "در انتظار اولین نمونه";
@@ -2043,7 +2080,7 @@ HTML_UI = r"""<!DOCTYPE html>
       if (!result.ok) { btn.disabled = false; notify(result.msg, true); return; }
       notify("دانلود نسخه جدید آغاز شد");
       if (updatePollTimer) clearInterval(updatePollTimer);
-      updatePollTimer = setInterval(pollUpdateProgress, 300);
+      updatePollTimer = setInterval(pollUpdateProgress, 700);
       pollUpdateProgress();
     } catch (e) {
       btn.disabled = false; notify("شروع دانلود به‌روزرسانی ناموفق بود", true);
@@ -2121,7 +2158,7 @@ class Api:
             "adapter": "در حال شناسایی شبکه…", "adapter_status": "Unknown",
             "link_speed": "", "ipv4": "", "gateway": "", "mac_address": "",
             "dns": "", "dns_profile": "در حال شناسایی DNS",
-            "latency_ms": None, "probe_host": "1.1.1.1", "probe_method": "",
+            "latency_ms": None, "probe_host": "", "probe_method": "",
             "updated_at": None, "history": [],
         }
         # Slow Windows discovery and periodic probes stay off the UI/bridge thread.
@@ -2152,23 +2189,41 @@ class Api:
         self._connection_refresh_requested.set()
         return {"ok": True, "msg": "تازه‌سازی وضعیت اتصال درخواست شد"}
 
-    def _probe_external_connection(self):
-        """Probe public internet reachability; ICMP is preferred, TCP DNS is the fallback."""
-        metrics = ping_ip("1.1.1.1", 1)
-        if int(metrics.get("loss", 100)) < 100:
-            return {"reachable": True, "latency_ms": float(metrics["avg"]), "method": "ICMP"}
-        for address in ("1.1.1.1", "8.8.8.8"):
-            started = time.perf_counter()
-            try:
-                with socket.create_connection((address, 53), timeout=1.25):
-                    elapsed = round((time.perf_counter() - started) * 1000, 1)
-                    return {"reachable": True, "latency_ms": elapsed, "method": "TCP"}
-            except OSError:
-                continue
-        return {"reachable": False, "latency_ms": None, "method": ""}
+    def _probe_dns_server(self, address: str, timeout: float = 1.25):
+        """Measure response time from a configured DNS resolver using an actual UDP DNS query."""
+        try:
+            parsed = ipaddress.ip_address(address)
+            family = socket.AF_INET6 if parsed.version == 6 else socket.AF_INET
+            destination = (str(parsed), 53, 0, 0) if family == socket.AF_INET6 else (str(parsed), 53)
+            transaction_id = secrets.randbits(16)
+            qname = b"".join(bytes((len(label),)) + label for label in (b"example", b"com")) + b"\x00"
+            query = struct.pack("!HHHHHH", transaction_id, 0x0100, 1, 0, 0, 0) + qname + struct.pack("!HH", 1, 1)
+            with socket.socket(family, socket.SOCK_DGRAM) as client:
+                client.settimeout(timeout)
+                started = time.perf_counter()
+                client.sendto(query, destination)
+                response, _ = client.recvfrom(2048)
+                elapsed = round((time.perf_counter() - started) * 1000, 1)
+            if len(response) < 12:
+                raise ValueError("DNS response is incomplete")
+            response_id, flags = struct.unpack("!HH", response[:4])
+            if response_id != transaction_id or not (flags & 0x8000):
+                raise ValueError("DNS response does not match the request")
+            return {"reachable": True, "latency_ms": elapsed, "method": "DNS/UDP", "host": str(parsed)}
+        except (OSError, ValueError, struct.error):
+            return {"reachable": False, "latency_ms": None, "method": "", "host": address}
+
+    def _probe_external_connection(self, dns_value: str = ""):
+        """Probe only resolvers configured on the active Windows adapter; never substitute a public DNS."""
+        addresses = dns_resolver_addresses(dns_value)
+        for address in addresses:
+            probe = self._probe_dns_server(address)
+            if probe.get("reachable"):
+                return probe
+        return {"reachable": False, "latency_ms": None, "method": "", "host": addresses[0] if addresses else ""}
 
     def _connection_monitor_loop(self):
-        """Update cached link/DNS/internet status off the UI thread every few seconds."""
+        """Update cached adapter/DNS status off the UI thread every few seconds."""
         overview = {}
         last_overview = 0.0
         self._adapter_ready.wait(timeout=4.0)
@@ -2184,60 +2239,44 @@ class Api:
                     logging.exception("Background connection overview failed")
                     overview = {"ok": False}
                 last_overview = time.monotonic()
-
-            adapter_up = bool(
-                overview.get("ok")
-                and str(overview.get("status", "")).strip().lower() == "up"
-                and overview.get("ipv4")
-            )
+            adapter_up = bool(overview.get("ok") and str(overview.get("status", "")).strip().lower() == "up" and overview.get("ipv4"))
+            probe = {"reachable": False, "latency_ms": None, "method": "", "host": ""}
             if adapter_up:
                 try:
-                    probe = self._probe_external_connection()
+                    probe = self._probe_external_connection(overview.get("dns", ""))
                 except Exception:
-                    logging.exception("Background internet probe failed")
-                    probe = {"reachable": False, "latency_ms": None, "method": ""}
+                    logging.exception("Background DNS resolver probe failed")
                 status = "online" if probe.get("reachable") else "local"
-                message = (
-                    "اتصال اینترنت برقرار است"
-                    if status == "online"
-                    else "به شبکه محلی متصل هستید؛ دسترسی اینترنت تأیید نشد"
-                )
-                latency = probe.get("latency_ms")
-                probe_method = probe.get("method", "")
+                if status == "online":
+                    message = "سرور DNS فعال پاسخ‌گو است"
+                elif probe.get("host"):
+                    message = "به شبکه متصل هستید؛ سرور DNS فعال پاسخ نمی‌دهد"
+                else:
+                    message = "به شبکه متصل هستید؛ سرور DNS فعالی شناسایی نشد"
             elif overview.get("ok"):
-                status = "offline"
-                message = "کارت شبکه فعال یا آدرس شبکه معتبر نیست"
-                latency = None
-                probe_method = ""
+                status, message = "offline", "کارت شبکه فعال یا آدرس شبکه معتبر نیست"
             else:
-                status = "checking"
-                message = "اطلاعات کارت شبکه هنوز از ویندوز دریافت نشده است"
-                latency = None
-                probe_method = ""
-
+                status, message = "checking", "اطلاعات کارت شبکه هنوز از ویندوز دریافت نشده است"
+            latency = probe.get("latency_ms")
+            probe_method = probe.get("method", "")
+            probe_host = probe.get("host", "") or ""
             timestamp = int(time.time())
-            point = {"timestamp": timestamp, "latency_ms": latency, "status": status}
+            point = {"timestamp": timestamp, "latency_ms": latency, "status": status, "probe_host": probe_host}
             with self._connection_lock:
-                history = list(self._connection_state.get("history", []))
+                previous_host = self._connection_state.get("probe_host", "")
+                history = [] if previous_host != probe_host else list(self._connection_state.get("history", []))
                 history.append(point)
                 history = history[-24:]
                 self._connection_state = {
-                    "ok": bool(overview.get("ok")),
-                    "status": status,
-                    "message": message,
+                    "ok": bool(overview.get("ok")), "status": status, "message": message,
                     "adapter": overview.get("adapter") or self.adapter,
                     "adapter_status": overview.get("status", "Unknown"),
-                    "link_speed": overview.get("link_speed", ""),
-                    "ipv4": overview.get("ipv4", ""),
-                    "gateway": overview.get("gateway", ""),
-                    "mac_address": overview.get("mac_address", ""),
+                    "link_speed": overview.get("link_speed", ""), "ipv4": overview.get("ipv4", ""),
+                    "gateway": overview.get("gateway", ""), "mac_address": overview.get("mac_address", ""),
                     "dns": overview.get("dns", ""),
                     "dns_profile": overview.get("dns_profile") or identify_dns_profile(overview.get("dns", "")),
-                    "latency_ms": latency,
-                    "probe_host": "1.1.1.1",
-                    "probe_method": probe_method,
-                    "updated_at": timestamp,
-                    "history": history,
+                    "latency_ms": latency, "probe_host": probe_host, "probe_method": probe_method,
+                    "updated_at": timestamp, "history": history,
                 }
             self._connection_stop.wait(6.0)
 
@@ -2755,15 +2794,15 @@ try {{
 
     def scan_game(self, key):
         servers = GAME_DNS.get(key, GAME_DNS["cs2"])["servers"]
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-            rows = [{**s, **ping_ip(s["primary"], 4)} for s in ex.map(lambda x: x, servers)]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            rows = [{**s, **ping_ip(s["primary"], 3)} for s in ex.map(lambda x: x, servers)]
         rows.sort(key=lambda x: (int(x.get("loss", 100)) >= 100, float(x.get("score", 9999))))
         return rows
 
     def scan_vip(self):
         servers = VIP_SERVERS
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-            rows = [{**s, **ping_ip(s["primary"], 5)} for s in ex.map(lambda x: x, servers)]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            rows = [{**s, **ping_ip(s["primary"], 3)} for s in ex.map(lambda x: x, servers)]
         rows.sort(key=lambda x: (int(x.get("loss", 100)) >= 100, float(x.get("score", 9999))))
         return rows
 

@@ -346,21 +346,45 @@ class CoreTests(unittest.TestCase):
         snapshot["history"][0]["latency_ms"] = 900
         self.assertEqual(api.connection_status()["history"][0]["latency_ms"], 24.0)
 
-    def test_network_monitor_probes_icmp_then_uses_tcp_fallback(self):
+    def test_network_monitor_probes_the_configured_dns_resolver_not_a_public_default(self):
         api = object.__new__(app.Api)
-        with patch.object(app, "ping_ip", return_value={"loss": 100, "avg": 999}), \
-             patch.object(app.socket, "create_connection") as connect:
-            connect.return_value.__enter__.return_value = object()
-            result = api._probe_external_connection()
+        expected = {"reachable": True, "latency_ms": 8.5, "method": "DNS/UDP", "host": "192.168.1.1"}
+        with patch.object(app.Api, "_probe_dns_server", return_value=expected) as probe:
+            result = api._probe_external_connection("192.168.1.1, 1.1.1.1")
+        self.assertEqual(result, expected)
+        probe.assert_called_once_with("192.168.1.1")
+
+    def test_dns_resolver_addresses_preserve_order_and_support_ipv6(self):
+        self.assertEqual(
+            app.dns_resolver_addresses("192.168.1.1, 1.1.1.1, 192.168.1.1, ::1, 127.0.0.1, 2001:4860:4860::8888"),
+            ["192.168.1.1", "1.1.1.1", "2001:4860:4860::8888"],
+        )
+
+    def test_dns_probe_sends_a_dns_query_and_validates_the_response(self):
+        api = object.__new__(app.Api)
+        client = MagicMock()
+        client.__enter__.return_value = client
+        response = bytearray(12)
+        response[2:4] = bytes((0x81, 0x80))
+        def respond_to_query(packet, destination):
+            response[0:2] = packet[0:2]
+            client.recvfrom.return_value = (bytes(response), destination)
+        client.sendto.side_effect = respond_to_query
+        with patch.object(app.socket, "socket", return_value=client):
+            result = api._probe_dns_server("192.168.1.1")
         self.assertTrue(result["reachable"])
-        self.assertEqual(result["method"], "TCP")
-        self.assertEqual(connect.call_args.args[0], ("1.1.1.1", 53))
+        self.assertEqual(result["host"], "192.168.1.1")
+        self.assertEqual(result["method"], "DNS/UDP")
+        self.assertEqual(client.sendto.call_args.args[0][12:13], b"\x07")
 
     def test_network_monitor_has_bounded_background_polling(self):
         source = inspect.getsource(app.Api._connection_monitor_loop)
         self.assertIn("self.network_overview()", source)
         self.assertIn("self._connection_stop.wait(6.0)", source)
         self.assertIn("history[-24:]", source)
+        self.assertIn('"probe_host": probe_host', source)
+        self.assertIn('self._probe_external_connection(overview.get("dns", ""))', source)
+        self.assertIn('history = [] if previous_host != probe_host', source)
         self.assertIn("threading.Thread(target=self._connection_monitor_loop", inspect.getsource(app.Api.__init__))
 
     def test_large_game_art_is_loaded_only_when_requested(self):
@@ -375,10 +399,13 @@ class CoreTests(unittest.TestCase):
     def test_connection_chart_and_resolver_details_are_on_the_home_screen(self):
         for marker in ('id="connectionHistoryChart"', 'id="connectionStatusChip"',
                        'id="connectionDnsName"', 'id="connectionPingValue"',
+                       'id="connectionChartTarget"',
                        'function renderConnectionChart(history)',
                        'function refreshConnectionMonitorUI()',
                        'setInterval(refreshConnectionMonitorUI, 6000)'):
             self.assertIn(marker, app.HTML_UI)
+        self.assertNotIn("پاسخ به 1.1.1.1", app.HTML_UI)
+        self.assertIn('"سرور DNS فعال · " + data.probe_host', app.HTML_UI)
 
     def test_settings_icon_and_sidebar_hover_interactions_are_refined(self):
         html = app.HTML_UI
@@ -387,6 +414,23 @@ class CoreTests(unittest.TestCase):
         self.assertIn(".nav:hover::after", html)
         self.assertIn(".nav.active::before", html)
         self.assertIn("@media(prefers-reduced-motion:reduce)", html)
+        self.assertIn("@keyframes settingsGearHover", html)
+        self.assertIn("@keyframes gamePadHover", html)
+        self.assertIn("@keyframes aboutInfoHover", html)
+
+    def test_server_counts_follow_the_selected_game_metadata(self):
+        self.assertIn('"count": len(v["servers"])', inspect.getsource(app.Api.state))
+        self.assertIn('count.textContent = g.count + " سرور";', app.HTML_UI)
+        self.assertIn('serverCount").textContent = key.toUpperCase() + " : " + g.count', app.HTML_UI)
+        self.assertIn('btn.addEventListener("mouseenter"', app.HTML_UI)
+
+    def test_server_scans_use_shorter_parallel_probes(self):
+        source = inspect.getsource(app.Api.scan_game)
+        vip_source = inspect.getsource(app.Api.scan_vip)
+        self.assertIn("max_workers=8", source)
+        self.assertIn('ping_ip(s["primary"], 3)', source)
+        self.assertIn('ping_ip(s["primary"], 3)', vip_source)
+        self.assertIn("requestAnimationFrame(resolve)", app.HTML_UI)
 
     def test_startup_bridge_retry_uses_backoff_instead_of_busy_polling(self):
         html = app.HTML_UI
@@ -409,8 +453,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.6', html)
-        self.assertIn('id="aboutVersion">1.2.6', html)
+        self.assertIn('id="currentVersion">1.2.7', html)
+        self.assertIn('id="aboutVersion">1.2.7', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
