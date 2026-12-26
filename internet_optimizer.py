@@ -446,8 +446,8 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
             findings.append({
                 "id": "icmp_filtered",
                 "severity": "info",
-                "title": "پاسخ ICMP در مسیر عمومی محدود شده است",
-                "detail": "Ping به مقصدهای عمومی پاسخ نداد، اما اتصال TCP برقرار شد. این وضعیت را نباید Packet Loss قطعی اینترنت حساب کرد.",
+                "title": "پاسخ ICMP قابل اندازه‌گیری نبود",
+                "detail": "Ping به مقصدهای عمومی پاسخ معتبر نداد، اما اتصال TCP برقرار شد. ممکن است ICMP فیلتر شده یا ابزار Ping محدود باشد؛ این وضعیت را نباید Packet Loss قطعی اینترنت حساب کرد.",
                 "action": "",
             })
         elif all_public_no_icmp and not tcp_reachable:
