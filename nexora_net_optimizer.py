@@ -2348,7 +2348,7 @@ HTML_UI = r"""<!DOCTYPE html>
           <div class="optimizer-hero-copy">
             <div class="optimizer-eyebrow">NEXORA NETWORK INTELLIGENCE · REAL DIAGNOSTICS</div>
             <h2>بهینه‌سازی اینترنت</h2>
-            <p>تحلیل چندلایهٔ کارت شبکه، Gateway، مسیر اینترنت، پاسخ DNS و کیفیت Wi‑Fi برای پیدا کردن علت‌های واقعی پینگ ناپایدار و Packet Loss؛ بدون دستکاری کورکورانهٔ تنظیمات ویندوز.</p>
+            <p>سنجش اتصال، اجرای تنظیمات امن و متناسب با وضعیت ویندوز، سپس اندازه‌گیری مجدد برای بررسی نتیجه</p>
             <div class="optimizer-actions">
               <button id="internetOptimizerStartBtn" class="btn btn-gold" onclick="startInternetOptimization()">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="5"/></svg>
@@ -2366,7 +2366,7 @@ HTML_UI = r"""<!DOCTYPE html>
               <span id="internetOptimizerProgressValue" class="optimizer-progress-value">0%</span>
             </div>
             <div class="optimizer-progress-track"><div id="internetOptimizerProgressFill" class="optimizer-progress-fill"></div></div>
-            <div id="internetOptimizerProgressMessage" class="optimizer-progress-message">در حال آماده‌سازی تست‌ها…</div>
+            <div id="internetOptimizerProgressMessage" class="optimizer-progress-message">در حال آماده‌سازی سنجش و تنظیمات…</div>
           </div>
         </section>
 
@@ -2381,7 +2381,11 @@ HTML_UI = r"""<!DOCTYPE html>
           <section class="optimizer-summary-card">
             <div class="optimizer-summary-kicker">NETWORK HEALTH REPORT</div>
             <div id="internetOptimizerSummary" class="optimizer-summary-title">هنوز تحلیلی اجرا نشده است</div>
-            <div id="internetOptimizerSummaryDetail" class="optimizer-summary-detail">برای تشخیص محل بروز مشکل، آزمون چندمرحله‌ای را اجرا کنید. نتیجه شامل شواهد هر مرحله و پیشنهاد اصلاح متناسب خواهد بود.</div>
+            <div id="internetOptimizerSummaryDetail" class="optimizer-summary-detail">پس از اجرا، تنظیمات اعمال‌شده و نتیجهٔ اندازه‌گیری مجدد نمایش داده می‌شود</div>
+            <div id="internetOptimizerBeforeAfter" class="optimizer-before-after">
+              <strong class="optimizer-before-after-title">مقایسه قبل و بعد از بهینه‌سازی</strong>
+              <div id="internetOptimizerDeltaGrid" class="optimizer-delta-grid"></div>
+            </div>
             <div class="optimizer-summary-foot">
               <span id="internetOptimizerQualityChip" class="optimizer-chip">در انتظار بررسی</span>
               <span id="internetOptimizerDurationChip" class="optimizer-chip">زمان تست: —</span>
@@ -2403,7 +2407,7 @@ HTML_UI = r"""<!DOCTYPE html>
               <span class="optimizer-panel-mark">ROUTE TESTS</span>
             </div>
             <div id="internetOptimizerRouteList" class="optimizer-route-list">
-              <div class="optimizer-empty">نتایج مسیر پس از اجرای تحلیل در این قسمت نمایش داده می‌شود.</div>
+              <div class="optimizer-empty">نتایج مسیر پس از شروع عملیات نمایش داده می‌شود</div>
             </div>
           </section>
           <section class="optimizer-panel">
@@ -2428,20 +2432,18 @@ HTML_UI = r"""<!DOCTYPE html>
               <span class="optimizer-panel-mark">FINDINGS</span>
             </div>
             <div id="internetOptimizerFindings" class="optimizer-findings">
-              <div class="optimizer-empty">پس از اتمام تست، مشکلات محلی، مسیر اینترنت و DNS به‌صورت جداگانه نمایش داده می‌شوند.</div>
+              <div class="optimizer-empty">یافته‌های اولیه و نتیجهٔ سنجش پس از بهینه‌سازی در این بخش نمایش داده می‌شوند</div>
             </div>
           </section>
           <section class="optimizer-panel">
             <div class="optimizer-panel-heading">
-              <div><div class="optimizer-panel-title">اصلاح پیشنهادی</div><div class="optimizer-panel-subtitle">اقدام فقط پس از اندازه‌گیری و تأیید شما اجرا می‌شود</div></div>
-              <span class="optimizer-panel-mark">SAFE ACTIONS</span>
+              <div><div class="optimizer-panel-title">اقدامات اجراشده</div><div class="optimizer-panel-subtitle">تنظیمات ویندوز متناسب با نتیجه سنجش اعمال و دوباره بررسی می‌شوند</div></div>
+              <span class="optimizer-panel-mark">AUTO OPTIMIZATION</span>
             </div>
-            <div id="internetOptimizerRecommendation" class="optimizer-empty">هنوز اصلاحی پیشنهاد نشده است.</div>
+            <div id="internetOptimizerActions" class="optimizer-action-list">
+              <div class="optimizer-empty">پس از شروع، عملیات واقعی و نتیجهٔ هر تغییر در این بخش ثبت می‌شود</div>
+            </div>
           </section>
-        </div>
-
-        <div class="optimizer-method-note">
-          <strong>نکتهٔ فنی:</strong> تست ICMP عمومی معادل مسیر سرور CS2 نیست و برخی روترها/ISPها پاسخ Ping را محدود می‌کنند. این ابزار آن وضعیت را با آزمون TCP تفکیک می‌کند. اگر افت بسته در سمت مودم، شلوغی Wi‑Fi یا مسیر ISP باشد، نرم‌افزار نمی‌تواند آن را با یک تنظیم ویندوزی حذف کند؛ در عوض محل محتمل مشکل و شواهد قابل پیگیری را نشان می‌دهد. تغییر DNS نیز معمولاً زمان پیدا کردن نام دامنه را بهبود می‌دهد، نه پینگ جریان بازیِ برقرارشده را.
         </div>
       </div>
 
