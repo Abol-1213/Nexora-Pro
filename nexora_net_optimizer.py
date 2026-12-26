@@ -1787,6 +1787,9 @@ HTML_UI = r"""<!DOCTYPE html>
   .optimizer-recommendation strong { color:#f6df98; font-size:11px; }
   .optimizer-recommendation p { color:#a6b2c1; margin:0; font-size:9px; line-height:1.8; }
   .optimizer-recommendation .btn { justify-self:start; font-size:10px; }
+  .optimizer-guidance-list { display:grid; gap:7px; }
+  .optimizer-guidance-item { display:grid; grid-template-columns:17px minmax(0,1fr); gap:8px; align-items:start; padding:10px; border:1px solid rgba(255,255,255,.06); border-radius:10px; background:rgba(255,255,255,.025); color:#aab7c7; font-size:9px; line-height:1.9; }
+  .optimizer-guidance-item::before { content:"✓"; display:grid; place-items:center; width:17px; height:17px; border-radius:50%; color:#122018; background:#66d7a4; font-size:10px; font-weight:950; }
   .optimizer-empty { color:#77869a; border:1px dashed rgba(255,255,255,.12); border-radius:11px; padding:16px; text-align:center; font-size:9px; line-height:1.9; }
   .optimizer-method-note { color:#748196; font-size:9px; line-height:1.95; padding:11px 13px; border-radius:11px; border:1px solid rgba(255,255,255,.055); background:rgba(255,255,255,.018); }
   .optimizer-method-note strong { color:#c8d2df; }
@@ -2063,6 +2066,7 @@ HTML_UI = r"""<!DOCTYPE html>
               <div class="optimizer-signal-item"><span>قدرت Wi‑Fi</span><strong id="internetOptimizerWifi">—</strong></div>
               <div class="optimizer-signal-item"><span>کانال بی‌سیم</span><strong id="internetOptimizerChannel">—</strong></div>
               <div class="optimizer-signal-item"><span>خطا / دورریزی حین تست</span><strong id="internetOptimizerAdapterErrors">—</strong></div>
+              <div class="optimizer-signal-item"><span>دسترسی TCP به اینترنت</span><strong id="internetOptimizerTcpReachability">—</strong></div>
             </div>
           </section>
         </div>
@@ -2958,6 +2962,11 @@ HTML_UI = r"""<!DOCTYPE html>
       : null;
     optimizerSetText("internetOptimizerAdapterErrors",
       errorCount === null ? "پشتیبانی نشد" : errorCount + " / " + discardCount);
+    const tcpChecks = Array.isArray(report.tcp_checks) ? report.tcp_checks : [];
+    optimizerSetText("internetOptimizerTcpReachability",
+      tcpChecks.length
+        ? tcpChecks.filter(item => item.reachable).length + " از " + tcpChecks.length + " مقصد"
+        : "در این اسکن لازم نبود");
 
     const routeList = document.getElementById("internetOptimizerRouteList");
     routeList.replaceChildren();
@@ -3025,10 +3034,25 @@ HTML_UI = r"""<!DOCTYPE html>
       button.onclick = () => applyInternetDnsRecommendation(dns.profile_id, dns.name);
       card.append(title, description, button);
       recommendation.appendChild(card);
-    } else {
+    }
+
+    const guidance = Array.isArray(report.recommendations) ? report.recommendations : [];
+    if (guidance.length) {
+      const list = document.createElement("div");
+      list.className = "optimizer-guidance-list";
+      guidance.forEach(message => {
+        const item = document.createElement("div");
+        item.className = "optimizer-guidance-item";
+        item.textContent = String(message);
+        list.appendChild(item);
+      });
+      recommendation.appendChild(list);
+    }
+
+    if (!dns && !guidance.length) {
       const empty = document.createElement("div");
       empty.className = "optimizer-empty";
-      empty.textContent = "در این تست، تغییر DNS قابل اتکایی پیشنهاد نشد. اگر مشکل در Gateway یا مسیر ISP باشد، تغییر DNS راه‌حل آن نیست.";
+      empty.textContent = "در این تست، تغییر یا اصلاح مشخصی پیشنهاد نشد. اگر مسیر بازی همچنان مشکل دارد، نتیجهٔ اختصاصی سرور بازی را نیز باید اندازه‌گیری کرد.";
       recommendation.appendChild(empty);
     }
     internetOptimizerRenderedAt = report.measured_at || Date.now();
