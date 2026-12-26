@@ -308,11 +308,14 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
 
     @staticmethod
     def _valid_ipv4(value: str) -> str:
-        try:
-            parsed = ipaddress.ip_address(str(value or "").strip())
-            return str(parsed) if parsed.version == 4 and not parsed.is_unspecified else ""
-        except ValueError:
-            return ""
+        for token in re.split(r"[\s,;]+", str(value or "").strip()):
+            try:
+                parsed = ipaddress.ip_address(token.strip("[]"))
+            except ValueError:
+                continue
+            if parsed.version == 4 and not parsed.is_unspecified:
+                return str(parsed)
+        return ""
 
     @staticmethod
     def _dns_addresses(value: str):
@@ -363,7 +366,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         if gateway and gateway.get("status") != "no_reply":
             latency_limit = 35.0 if is_wifi else 18.0
             gateway_degraded = (
-                (gateway_loss is not None and gateway_loss > 0)
+                (gateway_loss is not None and gateway_loss >= 8.0)
                 or (gateway_avg is not None and gateway_avg > latency_limit)
                 or (gateway_jitter is not None and gateway_jitter > 12.0)
             )
@@ -386,7 +389,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
                 pieces.append(f"Jitter محلی {gateway_jitter:g} ms بود")
             findings.append({
                 "id": "local_link_quality",
-                "severity": "critical" if (gateway_loss or 0) >= 8 or (gateway_avg or 0) > (70 if is_wifi else 45) else "warning",
+                "severity": "critical" if (gateway_loss or 0) >= 20 or (gateway_avg or 0) > (70 if is_wifi else 45) else "warning",
                 "title": "ناپایداری در شبکهٔ محلی",
                 "detail": "؛ ".join(pieces) or "کیفیت پاسخ Gateway پایین‌تر از محدودهٔ معمول بود.",
                 "action": "local_network",
@@ -430,6 +433,15 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
                 "detail": "Ping به مقصدهای عمومی پاسخ نداد، اما اتصال TCP برقرار شد. این وضعیت را نباید Packet Loss قطعی اینترنت حساب کرد.",
                 "action": "",
             })
+        elif all_public_no_icmp and not tcp_reachable:
+            findings.append({
+                "id": "internet_probe_unavailable",
+                "severity": "warning",
+                "title": "دسترسی به مقصدهای بیرونی قابل تأیید نشد",
+                "detail": "مقصدهای عمومی به Ping پاسخ ندادند و اتصال TCP آزمایشی نیز برقرار نشد؛ ممکن است مسیر اینترنت، فایروال یا سیاست شبکه این آزمون‌ها را محدود کرده باشد.",
+                "action": "upstream",
+            })
+            recommendations.append("اتصال را با یک وب‌سایت یا شبکهٔ دیگر مقایسه کنید؛ اگر فقط این برنامه مقصدها را نمی‌بیند، فایروال یا محدودیت شبکه را بررسی کنید.")
         elif len(loss_rows) >= 2 and not gateway_degraded:
             mean_loss = round(statistics.mean(float(row["loss_pct"]) for row in loss_rows), 1)
             findings.append({
@@ -682,8 +694,8 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
             summary = "اتصال در آزمون‌های فعلی پایدار است"
         elif any(item["id"] in ("local_link_quality", "weak_wifi_signal", "adapter_errors") for item in findings):
             summary = "بخش محلی شبکه نیاز به بررسی دارد"
-        elif any(item["id"] in ("upstream_packet_loss", "upstream_latency") for item in findings):
-            summary = "نشانه‌هایی از مشکل در مسیر اینترنت دیده شد"
+        elif any(item["id"] in ("upstream_packet_loss", "upstream_latency", "internet_probe_unavailable") for item in findings):
+            summary = "نشانه‌هایی از مشکل یا محدودیت در مسیر اینترنت دیده شد"
         elif any(item["id"] == "dns_resolver_slow" for item in findings):
             summary = "پاسخ‌گویی DNS نیاز به اصلاح دارد"
         else:
