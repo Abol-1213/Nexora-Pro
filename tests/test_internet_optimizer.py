@@ -82,6 +82,8 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
         tcp_map = tcp_map or {}
 
         def ping_runner(target, count, timeout_ms):
+            if target == "192.168.1.1":
+                return dict(ping_map.get(target, metric(target, avg=2.0, jitter=0.5)))
             return dict(ping_map.get(target, metric(target)))
 
         def dns_probe(address):
