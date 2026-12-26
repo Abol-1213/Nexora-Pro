@@ -210,6 +210,16 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         send.assert_called_once_with({"action": "flush"})
 
+    def test_dns_actions_fail_immediately_when_startup_uac_was_cancelled(self):
+        api = object.__new__(app.Api)
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app, "_DNS_WORKER_START_ERROR", "UAC declined"):
+                with patch.object(app, "_dns_pipe_exchange") as exchange:
+                    result = api._launch_privileged_dns_request({"action": "flush"})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["msg"], "UAC declined")
+        exchange.assert_not_called()
+
     def test_dns_worker_rejects_requests_from_any_process_other_than_its_ui_parent(self):
         import json
         payload = json.dumps({"action": "flush"}).encode("utf-8")
