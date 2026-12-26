@@ -437,7 +437,7 @@ class CoreTests(unittest.TestCase):
         with patch.object(app.Api, "_latest_release_from_api", side_effect=app.urllib.error.URLError("API unavailable")):
             with patch.object(app.Api, "_latest_release_from_web", return_value=release) as fallback:
                 result = api._latest_release()
-        self.assertEqual(result["tag_name"], "v1.2.2")
+        self.assertEqual(result["tag_name"], "v1.2.3")
         fallback.assert_called_once()
 
     def test_frameless_window_uses_explicit_native_drag_region(self):
@@ -471,7 +471,7 @@ class CoreTests(unittest.TestCase):
 
         with patch.object(app.urllib.request, "urlopen", return_value=FakeResponse()):
             release = api._latest_release_from_web()
-        self.assertEqual(release["tag_name"], "v1.2.2")
+        self.assertEqual(release["tag_name"], "v1.2.3")
         names = {asset["name"] for asset in release["assets"]}
         self.assertEqual(names, {"NexoraPro.exe", "NexoraPro.exe.sha256"})
         self.assertTrue(all(asset["browser_download_url"].endswith(asset["name"]) for asset in release["assets"]))
