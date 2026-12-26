@@ -31,7 +31,7 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.9",
+            "tag_name": "v1.3.0",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
@@ -523,7 +523,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn('title="مخفی‌سازی به سینی سیستم"', html)
         self.assertIn('def toggle_maximize(self):', inspect.getsource(app.Api.toggle_maximize))
 
-    def test_close_hides_to_tray_and_explicit_tray_exit_destroys_window(self):
+    def test_close_hides_to_tray_and_exit_requests_native_close_then_shutdown(self):
         api = object.__new__(app.Api)
         api.window = MagicMock()
         api.tray_icon = MagicMock()
@@ -534,12 +534,14 @@ class CoreTests(unittest.TestCase):
         api._shutdown_started = False
         api._tray_thread = None
         api._background_threads = []
+        api._post_native_window_close = MagicMock(return_value=True)
         api.close_window()
         api.window.hide.assert_called_once()
         api.window.destroy.assert_not_called()
         api.exit_application()
+        api._post_native_window_close.assert_called_once()
         api.tray_icon.stop.assert_not_called()
-        api.window.destroy.assert_called_once()
+        api.window.destroy.assert_not_called()
         self.assertTrue(api._allow_exit)
         self.assertTrue(api._connection_stop.is_set())
         api.shutdown()
