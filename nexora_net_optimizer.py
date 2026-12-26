@@ -3504,7 +3504,9 @@ class Api:
 
     def shutdown(self):
         """Idempotently stop background workers and release tray resources after the UI loop exits."""
-        self._internet_optimizer_cancel.set()
+        optimizer_cancel = getattr(self, "_internet_optimizer_cancel", None)
+        if optimizer_cancel is not None:
+            optimizer_cancel.set()
         with self._shutdown_lock:
             if self._shutdown_started:
                 return False
