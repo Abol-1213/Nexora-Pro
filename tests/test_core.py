@@ -30,11 +30,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.2",
+            "tag_name": "v1.2.3",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.2",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.3",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -42,7 +42,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.2.2")
+        self.assertEqual(result["latest_version"], "1.2.3")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -428,11 +428,11 @@ class CoreTests(unittest.TestCase):
     def test_release_lookup_falls_back_when_github_api_is_unavailable(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.2",
+            "tag_name": "v1.2.3",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.2",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.3",
         }
         with patch.object(app.Api, "_latest_release_from_api", side_effect=app.urllib.error.URLError("API unavailable")):
             with patch.object(app.Api, "_latest_release_from_web", return_value=release) as fallback:
@@ -465,7 +465,7 @@ class CoreTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
             def geturl(self):
-                return "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.2"
+                return "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.3"
             def read(self, size=-1):
                 return b"release page"
 
