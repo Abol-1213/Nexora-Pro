@@ -381,6 +381,8 @@ class CoreTests(unittest.TestCase):
             'internetOptimizerFindings',
             'internetOptimizerTcpReachability',
             'optimizer-guidance-list',
+            'metric.status === "no_reply"',
+            'gateway.status === "no_reply"',
             'apply_internet_dns_recommendation',
             'internetOptimizerProgressFill',
         ):
