@@ -31,11 +31,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.3.0",
+            "tag_name": "v1.4.0",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.9",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.4.0",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -43,7 +43,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.3.0")
+        self.assertEqual(result["latest_version"], "1.4.0")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -173,7 +173,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("PrivilegesRequired=lowest", installer)
         self.assertIn("Flags: postinstall nowait skipifsilent", installer)
         self.assertIn('WorkingDir: "{app}"', installer)
-        self.assertIn("keep the WebView host unelevated", main_source)
+        self.assertIn("keep the PyWebView/Edge WebView2 host unelevated", main_source)
 
     def test_worker_startup_skips_uac_when_not_windows_or_already_admin(self):
         with patch.object(app.sys, "platform", "linux"), patch.object(app, "is_admin", return_value=False):
@@ -206,7 +206,7 @@ class CoreTests(unittest.TestCase):
             app.DNS_REQUEST_DIR = Path(directory)
             request_id = "a" * 32
             request_path, result_path = app._dns_request_files(request_id)
-            request_path.write_text(json.dumps({"action": "flush", "created_at": app.time.time()}), encoding="utf-8")
+            request_path.write_text(json.dumps({"action": "flush", "created_at": app.time.time(), "parent_pid": 98765}), encoding="utf-8")
             with patch.object(app.sys, "platform", "win32"):
                 with patch.object(app, "is_admin", return_value=True):
                     with patch.object(app, "_parent_process_is_alive", side_effect=[True, False]):
