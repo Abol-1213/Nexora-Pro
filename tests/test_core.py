@@ -31,7 +31,7 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.9",
+            "tag_name": "v1.3.0",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
@@ -43,7 +43,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.2.9")
+        self.assertEqual(result["latest_version"], "1.3.0")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -492,8 +492,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.8', html)
-        self.assertIn('id="aboutVersion">1.2.8', html)
+        self.assertIn('id="currentVersion">1.2.9', html)
+        self.assertIn('id="aboutVersion">1.2.9', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
@@ -523,18 +523,115 @@ class CoreTests(unittest.TestCase):
         self.assertIn('title="مخفی‌سازی به سینی سیستم"', html)
         self.assertIn('def toggle_maximize(self):', inspect.getsource(app.Api.toggle_maximize))
 
-    def test_close_hides_to_tray_and_explicit_tray_exit_destroys_window(self):
+    def test_close_hides_to_tray_and_exit_requests_native_close_then_shutdown(self):
         api = object.__new__(app.Api)
         api.window = MagicMock()
         api.tray_icon = MagicMock()
         api._allow_exit = False
+        api._connection_stop = threading.Event()
+        api._connection_refresh_requested = threading.Event()
+        api._shutdown_lock = threading.Lock()
+        api._shutdown_started = False
+        api._tray_thread = None
+        api._background_threads = []
+        api._post_native_window_close = MagicMock(return_value=True)
         api.close_window()
         api.window.hide.assert_called_once()
         api.window.destroy.assert_not_called()
         api.exit_application()
-        api.tray_icon.stop.assert_called_once()
-        api.window.destroy.assert_called_once()
+        api._post_native_window_close.assert_called_once()
+        api.tray_icon.stop.assert_not_called()
+        api.window.destroy.assert_not_called()
         self.assertTrue(api._allow_exit)
+        self.assertTrue(api._connection_stop.is_set())
+        api.shutdown()
+        api.tray_icon.stop.assert_called_once()
+
+    def test_tray_exit_posts_native_close_without_cross_thread_webview_destroy(self):
+        api = object.__new__(app.Api)
+        api.window = MagicMock()
+        api.tray_icon = MagicMock()
+        api._allow_exit = False
+        api._connection_stop = threading.Event()
+        api._connection_refresh_requested = threading.Event()
+        api._post_native_window_close = MagicMock(return_value=True)
+        with patch.object(app.sys, "platform", "win32"):
+            self.assertTrue(api.exit_application())
+        self.assertTrue(api._allow_exit)
+        self.assertTrue(api._connection_stop.is_set())
+        api._post_native_window_close.assert_called_once()
+        api.window.destroy.assert_not_called()
+        api.tray_icon.stop.assert_not_called()
+
+    def test_tray_exit_can_retry_if_windows_does_not_accept_the_first_close_message(self):
+        api = object.__new__(app.Api)
+        api.window = MagicMock()
+        api.tray_icon = MagicMock()
+        api._allow_exit = False
+        api._connection_stop = threading.Event()
+        api._connection_refresh_requested = threading.Event()
+        api._post_native_window_close = MagicMock(side_effect=[False, True])
+        with patch.object(app.sys, "platform", "win32"):
+            self.assertFalse(api.exit_application())
+            self.assertFalse(api._allow_exit)
+            self.assertFalse(api._connection_stop.is_set())
+            api.tray_icon.stop.assert_not_called()
+            self.assertTrue(api.exit_application())
+        self.assertTrue(api._connection_stop.is_set())
+        api.tray_icon.stop.assert_not_called()
+        self.assertEqual(api._post_native_window_close.call_count, 2)
+
+    def test_release_single_instance_closes_the_mutex_handle(self):
+        kernel32 = types.SimpleNamespace(CloseHandle=MagicMock(return_value=1))
+        previous_handle = app._SINGLE_INSTANCE_HANDLE
+        try:
+            app._SINGLE_INSTANCE_HANDLE = 9876
+            with patch.object(app.sys, "platform", "win32"), \
+                 patch.object(app.ctypes, "windll", types.SimpleNamespace(kernel32=kernel32), create=True):
+                self.assertTrue(app.release_single_instance())
+            kernel32.CloseHandle.assert_called_once_with(9876)
+            self.assertIsNone(app._SINGLE_INSTANCE_HANDLE)
+        finally:
+            app._SINGLE_INSTANCE_HANDLE = previous_handle
+
+    def test_native_close_helper_posts_wm_close_to_the_native_window(self):
+        user32 = types.SimpleNamespace(
+            FindWindowW=MagicMock(return_value=4321),
+            PostMessageW=MagicMock(return_value=1),
+        )
+        api = object.__new__(app.Api)
+        api.window = MagicMock()
+        api._native_window_handle = 4321
+        with patch.object(app.sys, "platform", "win32"), \
+             patch.object(app.ctypes, "windll", types.SimpleNamespace(user32=user32), create=True):
+            self.assertTrue(api._post_native_window_close())
+        user32.PostMessageW.assert_called_once_with(4321, 0x0010, 0, 0)
+        api.window.destroy.assert_not_called()
+
+    def test_shutdown_stops_background_workers_and_is_idempotent(self):
+        api = object.__new__(app.Api)
+        api._shutdown_lock = threading.Lock()
+        api._shutdown_started = False
+        api._allow_exit = False
+        api._connection_stop = threading.Event()
+        api._connection_refresh_requested = threading.Event()
+        api.tray_icon = MagicMock()
+        api._tray_thread = None
+        api._background_threads = []
+        worker = threading.Thread(target=lambda: api._connection_stop.wait(3), daemon=True)
+        api._background_threads.append(worker)
+        worker.start()
+        self.assertTrue(api.shutdown())
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(api._connection_stop.is_set())
+        self.assertFalse(api.shutdown())
+        api.tray_icon.stop.assert_called_once()
+
+    def test_main_always_runs_shutdown_and_releases_the_single_instance_mutex(self):
+        main_source = inspect.getsource(app.main)
+        self.assertIn("api.shutdown()", main_source)
+        self.assertIn("release_single_instance()", main_source)
+        self.assertIn("window.events.shown += on_window_shown", main_source)
 
     def test_native_close_is_routed_to_tray_unless_explicit_exit(self):
         api = object.__new__(app.Api)
@@ -551,6 +648,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("نمایش NEXORA PRO", tray_source)
         self.assertIn("خروج کامل", tray_source)
         self.assertIn("icon.run", tray_source)
+        self.assertIn("api._tray_thread = tray_thread", tray_source)
 
     def test_ping_parser_supports_english_and_german_windows_locales(self):
         english = """
