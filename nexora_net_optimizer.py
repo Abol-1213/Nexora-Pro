@@ -568,7 +568,11 @@ def run_privileged_dns_worker(parent_pid: int, request_directory: str) -> int:
                 try:
                     request = json.loads(request_path.read_text(encoding="utf-8"))
                     created_at = float(request.get("created_at", 0))
-                    if not created_at or time.time() - created_at > 120:
+                    request_age = time.time() - created_at
+                    request_parent = int(request.get("parent_pid", 0))
+                    if request_parent != parent_pid:
+                        result = {"ok": False, "msg": "درخواست DNS به این نشست برنامه تعلق ندارد"}
+                    elif not created_at or request_age > 120 or request_age < -5:
                         result = {"ok": False, "msg": "مهلت درخواست عملیات DNS به پایان رسیده است"}
                     else:
                         result = _execute_dns_action(request)
@@ -3346,6 +3350,7 @@ try {{
             return {"ok": False, "msg": "شناسه درخواست DNS معتبر نیست"}
         payload = dict(request)
         payload["created_at"] = time.time()
+        payload["parent_pid"] = os.getpid()
         try:
             Path(DNS_REQUEST_DIR).mkdir(parents=True, exist_ok=True)
             request_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
