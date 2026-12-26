@@ -58,7 +58,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.2.4"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -452,17 +452,58 @@ def get_adapter() -> str:
     return res.stdout.strip() or "Wi-Fi"
 
 
-def ping_ip(ip: str, count: int = 4) -> dict:
-    res = run_hidden(["ping", "-n", str(count), "-w", "650", ip])
-    times = [int(m) for m in re.findall(r"time[=<](\d+)ms", res.stdout)]
-    loss_m = re.search(r"\((\d+)% loss\)", res.stdout)
-    loss = int(loss_m.group(1)) if loss_m else 100
+def parse_ping_output(output: str, count: int = 4) -> dict:
+    """Parse Windows ping replies in English, German and common localized formats."""
+    text = str(output or "")
+    times = []
+    time_pattern = re.compile(
+        r"\b(?:time|zeit|temps|tiempo|زمان)\s*([=<])\s*(\d+(?:[.,]\d+)?)\s*ms\b",
+        re.IGNORECASE,
+    )
+    for match in time_pattern.finditer(text):
+        value = float(match.group(2).replace(",", "."))
+        if match.group(1) == "<":
+            value = max(0.1, value / 2.0)
+        times.append(value)
+
+    loss_match = re.search(
+        r"\((\d+)\s*%\s*(?:loss|verlust|perte|p[eé]rdida)\)",
+        text,
+        re.IGNORECASE,
+    )
+    if not loss_match:
+        loss_match = re.search(
+            r"(?:loss|verlust|perte|p[eé]rdida)\s*[:=]\s*(\d+)\s*%",
+            text,
+            re.IGNORECASE,
+        )
+
     if not times:
         return {"avg": 999.0, "jitter": 999.0, "loss": 100, "score": 9999.0}
+
+    if loss_match:
+        loss = max(0, min(100, int(loss_match.group(1))))
+    else:
+        sent = max(1, int(count))
+        received = min(sent, len(times))
+        loss = round((sent - received) * 100 / sent)
+
     avg = round(statistics.mean(times), 1)
-    jitter = round(statistics.mean(abs(times[i] - times[i - 1]) for i in range(1, len(times))), 1) if len(times) > 1 else 0.0
+    jitter = round(
+        statistics.mean(abs(times[i] - times[i - 1]) for i in range(1, len(times))),
+        1,
+    ) if len(times) > 1 else 0.0
     score = round(avg + jitter * 2.0 + loss * 6.0, 1)
     return {"avg": avg, "jitter": jitter, "loss": loss, "score": score}
+
+
+def ping_ip(ip: str, count: int = 4) -> dict:
+    try:
+        result = run_hidden(["ping", "-n", str(count), "-w", "650", ip])
+    except (OSError, subprocess.SubprocessError) as exc:
+        logging.warning("Ping request failed for %s: %s", ip, exc)
+        return {"avg": 999.0, "jitter": 999.0, "loss": 100, "score": 9999.0}
+    return parse_ping_output(result.stdout, count)
 
 
 HTML_UI = r"""<!DOCTYPE html>
@@ -534,7 +575,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .about-grid span {font-size:11px;color:var(--muted);}
   .about-note {font-size:11px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;}
   .custom-titlebar {position:fixed;top:0;left:0;right:0;z-index:1000;height:42px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 8px;background:linear-gradient(90deg,#090a0d,#17130a,#090a0d);border-bottom:1px solid rgba(250,204,21,.24);color:#f8e6a0;user-select:none;}
-  .custom-titlebar .window-actions {display:flex;gap:6px;}
+  .custom-titlebar .window-actions {display:flex;gap:13px;}
   .window-action {width:34px;height:28px;border:1px solid rgba(250,204,21,.12);border-radius:7px;background:rgba(255,255,255,.045);color:#f5d56b;cursor:pointer;font-size:15px;}
   .window-action:hover {background:rgba(250,204,21,.16);}
   .window-action.close:hover {background:#9f2525;color:#fff;border-color:#c44;}
@@ -703,6 +744,15 @@ HTML_UI = r"""<!DOCTYPE html>
     border-top: 2px solid #38bdf8; animation: spin .7s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  .best-server-panel { display:none; align-items:center; justify-content:space-between; gap:16px; padding:13px 17px; border:1px solid rgba(52,211,153,.34); border-radius:14px; background:linear-gradient(105deg,rgba(16,54,45,.48),rgba(17,24,34,.92)); box-shadow:0 10px 24px rgba(0,0,0,.2); }
+  .best-server-panel.active { display:flex; }
+  .best-server-copy { display:grid; gap:4px; min-width:0; }
+  .best-server-copy strong { color:#86efac; font-size:11px; }
+  .best-server-copy span { color:#f8fafc; font-size:14px; font-weight:850; }
+  .best-server-copy small { color:#aab8c8; font-size:11px; direction:ltr; text-align:right; }
+  .best-server-panel .btn { flex:0 0 auto; }
+  @media(max-width:700px) { .best-server-panel { align-items:stretch; flex-direction:column; } .best-server-panel .btn { width:100%; } }
 
   .card {
     background: var(--panel); border: 1px solid var(--line);
@@ -965,13 +1015,13 @@ HTML_UI = r"""<!DOCTYPE html>
   /* Performance profile: retain the dark/gold visual language with cheaper composition. */
   .sidebar, .top, .card { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
   .hero-backdrop { filter: none !important; opacity: .34 !important; transform: none !important; }
-  .conn-dot, .scan-bar, .scan-bar::after, .radar::after, .page { animation: none !important; }
+  .conn-dot, .page { animation: none !important; }
   .hero-banner, .toast, .games-menu { box-shadow: 0 8px 20px rgba(0,0,0,.24) !important; }
   .logo-img, .nav-icon, .vip-emblem { box-shadow: none !important; }
   *, *::before, *::after { scroll-behavior: auto !important; }
 
   /* NEXORA 1.2.0 — polished Windows controls, headings and game hero metadata. */
-  .custom-titlebar .window-actions { align-items:center; gap:7px; }
+  .custom-titlebar .window-actions { align-items:center; gap:13px; }
   .window-action { width:36px !important; height:30px !important; display:inline-grid; place-items:center; font-size:17px !important; background:linear-gradient(145deg,rgba(255,255,255,.075),rgba(255,255,255,.025)) !important; border:1px solid rgba(230,190,92,.22) !important; box-shadow:inset 0 1px 0 rgba(255,255,255,.06); transition:background .16s ease,border-color .16s ease,transform .16s ease; }
   .window-action svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
   .window-action:hover { transform:translateY(-1px); background:linear-gradient(145deg,rgba(250,204,21,.24),rgba(250,204,21,.08)) !important; border-color:rgba(250,204,21,.5) !important; }
@@ -993,7 +1043,9 @@ HTML_UI = r"""<!DOCTYPE html>
   .hero-meta-card { direction:rtl; text-align:right !important; display:grid; gap:7px; min-width:190px; padding:13px 16px; border-radius:13px; color:#f8fafc !important; font-size:12px; font-weight:750; line-height:1.8; background:linear-gradient(145deg,rgba(5,8,14,.91),rgba(8,12,20,.78)); border:1px solid rgba(255,218,133,.4); box-shadow:0 10px 28px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08); text-shadow:0 1px 3px #000; backdrop-filter:blur(8px); }
   .hero-meta-card b { color:#ffe08a !important; font-size:13px; }
   /* VALORANT art framing only: keep the exact same 248px hero size and cover behavior as every other game. */
-  .hero-banner.valorant-mode #gameHeroImg { object-fit:cover !important; object-position:center 34% !important; width:100% !important; height:100% !important; padding:0 !important; background:#080b11 !important; }
+  /* VALORANT art is pre-framed to the standard banner ratio; keep the same 248px frame and cover scale as other games. */
+  .hero-banner.valorant-mode { height:248px !important; }
+  .hero-banner.valorant-mode #gameHeroImg { object-fit:cover !important; object-position:center center !important; width:100% !important; height:100% !important; padding:0 !important; background:#080b11 !important; transform:none !important; }
   .hero-banner.valorant-mode .hero-backdrop { display:none !important; }
 
 </style>
@@ -1085,6 +1137,15 @@ HTML_UI = r"""<!DOCTYPE html>
             <span>در حال بررسی کیفیت پاسخ سرورهای منتخب</span>
           </div>
           <span style="font-size:11px;color:var(--text);opacity:.85;">LIVE SCAN</span>
+        </div>
+
+        <div id="bestServerPanel" class="best-server-panel" aria-live="polite">
+          <div class="best-server-copy">
+            <strong>بهترین سرور پاسخ‌گو</strong>
+            <span id="bestServerName">—</span>
+            <small id="bestServerMetrics">—</small>
+          </div>
+          <button id="connectBestServerBtn" class="btn btn-gold" onclick="connectBestServer()">اتصال به بهترین سرور</button>
         </div>
 
         <div class="card">
@@ -1236,6 +1297,7 @@ HTML_UI = r"""<!DOCTYPE html>
 <script>
   let gameKey = "cs2";
   let gamesMeta = {};
+  let bestScannedServer = null;
   let toastTimer = null;
   let updateChecked = false;
 
@@ -1307,8 +1369,35 @@ HTML_UI = r"""<!DOCTYPE html>
     document.querySelectorAll(".game-item").forEach(i => i.classList.toggle("selected", i.dataset.key === key));
   }
 
+  function clearBestServer() {
+    bestScannedServer = null;
+    const panel = document.getElementById("bestServerPanel");
+    if (panel) panel.classList.remove("active");
+  }
+
+  function setBestServer(server) {
+    if (!server || Number(server.loss) >= 100 || Number(server.avg) >= 999) {
+      clearBestServer();
+      return;
+    }
+    bestScannedServer = { ...server, gameKey };
+    document.getElementById("bestServerName").textContent = server.name + " · " + server.primary;
+    document.getElementById("bestServerMetrics").textContent =
+      "Ping " + server.avg + " ms  |  Jitter " + server.jitter + " ms  |  Loss " + server.loss + "%";
+    const button = document.getElementById("connectBestServerBtn");
+    button.disabled = false;
+    button.textContent = "اتصال به بهترین سرور";
+    document.getElementById("bestServerPanel").classList.add("active");
+  }
+
   function pickGame(key) {
     gameKey = key;
+    clearBestServer();
+    document.getElementById("gameRows").innerHTML =
+      '<tr><td colspan="5" style="text-align:center;color:var(--muted);">برای این بازی دوباره اسکن را اجرا کنید</td></tr>';
+    ["kpiBest", "kpiJitter", "kpiLoss"].forEach(id => {
+      document.getElementById(id).textContent = "--";
+    });
     applyGameHero(key);
     document.getElementById("gamesDrop").classList.remove("open");
   }
@@ -1389,6 +1478,13 @@ HTML_UI = r"""<!DOCTYPE html>
       tb.appendChild(tr);
     });
 
+    if (!vip) {
+      const best = rows.find(row =>
+        Number(row.loss) < 100 && Number(row.avg) < 999 && Number(row.score) < 9999
+      );
+      setBestServer(best || null);
+    }
+
     if (!vip && rows.length) {
       const best = rows[0].avg;
       const avgJitter = (rows.reduce((a, b) => a + b.jitter, 0) / rows.length).toFixed(1);
@@ -1411,18 +1507,24 @@ HTML_UI = r"""<!DOCTYPE html>
 
   async function scanGame() {
     const btn = document.getElementById("scanGameBtn");
+    const gamePicker = document.querySelector(".games-trigger");
+    const scannedGameKey = gameKey;
     btn.disabled = true;
+    if (gamePicker) gamePicker.disabled = true;
+    clearBestServer();
     showScanBar("gameScanBar", true);
-    await nextFrame();
     try {
-      const rows = await window.pywebview.api.scan_game(gameKey);
+      await nextFrame();
+      const rows = await window.pywebview.api.scan_game(scannedGameKey);
       renderTable("gameRows", rows, false);
-      notify("اسکن هوشمند سرورها با موفقیت انجام شد");
+      if (bestScannedServer) notify("اسکن تمام شد؛ بهترین سرور پاسخ‌گو مشخص شد");
+      else notify("اسکن کامل شد، اما هیچ سروری پاسخ‌گو نبود", true);
     } catch (e) {
-      notify("خطا در اسکن سرورها", true);
+      notify("خطا در اسکن سرورها؛ دوباره تلاش کنید", true);
     } finally {
       showScanBar("gameScanBar", false);
       btn.disabled = false;
+      if (gamePicker) gamePicker.disabled = false;
     }
   }
 
@@ -1444,9 +1546,33 @@ HTML_UI = r"""<!DOCTYPE html>
   }
 
   async function connectDns(name, p, s) {
-    const r = await window.pywebview.api.connect_dns(name, p, s);
-    if (r.ok) document.getElementById("kpiActive").textContent = p;
-    notify(r.msg, !r.ok);
+    try {
+      const result = await window.pywebview.api.connect_dns(name, p, s);
+      if (result.ok) document.getElementById("kpiActive").textContent = p;
+      notify(result.msg, !result.ok);
+      return !!result.ok;
+    } catch (error) {
+      notify("اتصال به سرور DNS انجام نشد؛ وضعیت دسترسی مدیر را بررسی کنید", true);
+      return false;
+    }
+  }
+
+  async function connectBestServer() {
+    const server = bestScannedServer;
+    const button = document.getElementById("connectBestServerBtn");
+    if (!server || server.gameKey !== gameKey) {
+      notify("ابتدا سرورهای همین بازی را دوباره اسکن کنید", true);
+      clearBestServer();
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "در حال اتصال…";
+    try {
+      const connected = await connectDns(server.name, server.primary, server.secondary);
+      button.textContent = connected ? "اتصال برقرار شد" : "تلاش دوباره";
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function resetDns() {
@@ -2190,14 +2316,14 @@ try {{
         servers = GAME_DNS.get(key, GAME_DNS["cs2"])["servers"]
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
             rows = [{**s, **ping_ip(s["primary"], 4)} for s in ex.map(lambda x: x, servers)]
-        rows.sort(key=lambda x: x["score"])
+        rows.sort(key=lambda x: (int(x.get("loss", 100)) >= 100, float(x.get("score", 9999))))
         return rows
 
     def scan_vip(self):
         servers = VIP_SERVERS
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
             rows = [{**s, **ping_ip(s["primary"], 5)} for s in ex.map(lambda x: x, servers)]
-        rows.sort(key=lambda x: x["score"])
+        rows.sort(key=lambda x: (int(x.get("loss", 100)) >= 100, float(x.get("score", 9999))))
         return rows
 
     def connect_dns(self, name, primary, secondary):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -28,6 +29,8 @@ VALORANT_FALLBACK_IMAGE = (
 )
 MAX_DOWNLOAD_BYTES = 180 * 1024 * 1024
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+VALORANT_BANNER_SIZE = (2400, 540)
+VALORANT_BANNER_RATIO = VALORANT_BANNER_SIZE[0] / VALORANT_BANNER_SIZE[1]
 
 
 def fetch_bytes(url: str) -> bytes:
@@ -56,7 +59,7 @@ def image_dimensions(data: bytes):
 
 
 def select_best_valorant_image(zip_data: bytes) -> tuple[bytes, str]:
-    """Choose a large landscape wallpaper from Riot's official media archive."""
+    """Prefer Riot artwork composed for a wide game banner instead of the largest 16:9 wallpaper."""
     candidates = []
     with zipfile.ZipFile(io.BytesIO(zip_data)) as archive:
         for info in archive.infolist():
@@ -72,19 +75,37 @@ def select_best_valorant_image(zip_data: bytes) -> tuple[bytes, str]:
             except Exception:
                 continue
             ratio = width / max(1, height)
-            if width < 1000 or height < 560 or not 1.35 <= ratio <= 2.35:
+            if width < 1000 or height < 350 or not 1.35 <= ratio <= 6.5:
                 continue
             keyword_bonus = 1.5 if any(
-                word in name for word in ("wallpaper", "desktop", "landscape", "keyart")
+                word in name for word in ("wallpaper", "desktop", "landscape", "keyart", "banner", "header")
             ) else 1.0
-            score = width * height * keyword_bonus
+            aspect_fit = math.exp(-4.0 * abs(math.log(ratio / VALORANT_BANNER_RATIO)))
+            score = width * height * keyword_bonus * aspect_fit
             candidates.append((score, raw, info.filename, width, height))
     if not candidates:
         raise RuntimeError("Riot's official media archive contained no suitable landscape wallpaper")
     candidates.sort(key=lambda item: item[0], reverse=True)
     best = candidates[0]
-    print(f"Selected official VALORANT art: {best[2]} ({best[3]}x{best[4]})")
+    print(f"Selected official VALORANT banner art: {best[2]} ({best[3]}x{best[4]}, ratio {best[3] / best[4]:.2f})")
     return best[1], best[2]
+
+
+def save_valorant_banner(data: bytes, destination: Path):
+    """Pre-crop official art to the unchanged 2400x540 hero aspect ratio."""
+    with Image.open(io.BytesIO(data)) as opened:
+        image = ImageOps.exif_transpose(opened).convert("RGB")
+        if image.width < 256 or image.height < 256:
+            raise RuntimeError(f"VALORANT artwork is too small: {image.width}x{image.height}")
+        banner = ImageOps.fit(
+            image,
+            VALORANT_BANNER_SIZE,
+            method=Image.Resampling.LANCZOS,
+            centering=(0.5, 0.23),
+        )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        banner.save(destination, format="JPEG", quality=94, optimize=True, progressive=True)
+        print(f"Packaged VALORANT hero banner: {banner.width}x{banner.height}")
 
 
 def meets_minimum_dimensions(width: int, height: int, minimum_width: int, minimum_height: int) -> bool:
@@ -130,7 +151,7 @@ def main():
     except Exception as exc:
         logging.warning("Official VALORANT media download failed; using verified agent artwork fallback: %s", exc)
         valorant_data = fetch_bytes(VALORANT_FALLBACK_IMAGE)
-    save_jpeg(valorant_data, ASSET_DIR / "valorant.jpg", minimum_width=256, minimum_height=256)
+    save_valorant_banner(valorant_data, ASSET_DIR / "valorant.jpg")
 
 
 if __name__ == "__main__":

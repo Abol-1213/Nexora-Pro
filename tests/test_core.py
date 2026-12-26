@@ -30,11 +30,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.4",
+            "tag_name": "v1.2.5",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.4",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.5",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -42,7 +42,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.2.4")
+        self.assertEqual(result["latest_version"], "1.2.5")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -335,8 +335,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.3', html)
-        self.assertIn('id="aboutVersion">1.2.3', html)
+        self.assertIn('id="currentVersion">1.2.4', html)
+        self.assertIn('id="aboutVersion">1.2.4', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
@@ -395,15 +395,120 @@ class CoreTests(unittest.TestCase):
         self.assertIn("خروج کامل", tray_source)
         self.assertIn("icon.run", tray_source)
 
+    def test_ping_parser_supports_english_and_german_windows_locales(self):
+        english = """
+Reply from 1.1.1.1: bytes=32 time=30ms TTL=56
+Reply from 1.1.1.1: bytes=32 time=32ms TTL=56
+Reply from 1.1.1.1: bytes=32 time=31ms TTL=56
+Reply from 1.1.1.1: bytes=32 time=33ms TTL=56
+Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)
+"""
+        german = """
+Antwort von 1.1.1.1: Bytes=32 Zeit=28ms TTL=56
+Antwort von 1.1.1.1: Bytes=32 Zeit=30ms TTL=56
+Pakete: Gesendet = 4, Empfangen = 2, Verloren = 2 (50% Verlust)
+"""
+        en = app.parse_ping_output(english, 4)
+        de = app.parse_ping_output(german, 4)
+        self.assertEqual(en["avg"], 31.5)
+        self.assertEqual(en["loss"], 0)
+        self.assertEqual(de["avg"], 29.0)
+        self.assertEqual(de["loss"], 50)
+
+    def test_ping_parser_handles_sub_millisecond_and_unreachable_results(self):
+        parsed = app.parse_ping_output("Reply from 1.1.1.1: time<1ms (0% loss)", 1)
+        unavailable = app.parse_ping_output("Request timed out. Zeitüberschreitung der Anforderung.", 4)
+        self.assertEqual(parsed["avg"], 0.5)
+        self.assertEqual(parsed["loss"], 0)
+        self.assertEqual(unavailable["loss"], 100)
+        self.assertEqual(unavailable["score"], 9999.0)
+
+    def test_scan_results_rank_responsive_servers_before_unreachable_servers(self):
+        api = object.__new__(app.Api)
+        def fake_ping(ip, count):
+            if ip == "146.66.152.1":
+                return {"avg": 12.0, "jitter": 1.0, "loss": 0, "score": 14.0}
+            return {"avg": 999.0, "jitter": 999.0, "loss": 100, "score": 9999.0}
+        with patch.object(app, "ping_ip", side_effect=fake_ping):
+            rows = api.scan_game("cs2")
+        self.assertEqual(rows[0]["name"], "Valve EU Relay")
+        self.assertTrue(all(int(row["loss"]) < 100 for row in rows[:1]))
+        self.assertTrue(all(int(row["loss"]) >= 100 for row in rows[1:]))
+
+    def test_best_server_connection_action_is_available_after_game_scan(self):
+        html = app.HTML_UI
+        self.assertIn('id="bestServerPanel"', html)
+        self.assertIn('id="connectBestServerBtn"', html)
+        self.assertIn('onclick="connectBestServer()"', html)
+        self.assertIn("function setBestServer(server)", html)
+        self.assertIn("function connectBestServer()", html)
+        self.assertIn('const best = rows.find(row =>', html)
+
+    def test_scan_animation_is_not_disabled_by_the_performance_profile(self):
+        html = app.HTML_UI
+        self.assertIn("@keyframes bgShift", html)
+        self.assertIn("@keyframes scanSweep", html)
+        self.assertIn("@keyframes spin", html)
+        self.assertNotIn(".conn-dot, .scan-bar, .scan-bar::after, .radar::after", html)
+        self.assertIn(".conn-dot, .page { animation: none !important; }", html)
+
+    def test_titlebar_controls_have_clear_separation(self):
+        html = app.HTML_UI
+        self.assertIn(".custom-titlebar .window-actions { align-items:center; gap:13px; }", html)
+
+    def test_artwork_downloader_prefers_wide_valorant_banner_assets(self):
+        import io
+        import zipfile
+        from PIL import Image
+        spec = importlib.util.spec_from_file_location(
+            "nexora_art_downloader", ROOT / "scripts" / "download_game_art.py"
+        )
+        downloader = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(downloader)
+
+        def jpeg_bytes(size, color):
+            buffer = io.BytesIO()
+            Image.new("RGB", size, color).save(buffer, format="JPEG")
+            return buffer.getvalue()
+
+        archive_bytes = io.BytesIO()
+        with zipfile.ZipFile(archive_bytes, "w") as archive:
+            archive.writestr("tejo_wallpaper_16_9.jpg", jpeg_bytes((1800, 1000), (10, 20, 30)))
+            archive.writestr("valorant_agent_landscape.jpg", jpeg_bytes((1800, 450), (30, 20, 10)))
+        selected, filename = downloader.select_best_valorant_image(archive_bytes.getvalue())
+        self.assertEqual(filename, "valorant_agent_landscape.jpg")
+        self.assertTrue(selected)
+
+    def test_valorant_art_is_prepared_for_the_existing_hero_ratio(self):
+        import io
+        import tempfile
+        from PIL import Image
+        spec = importlib.util.spec_from_file_location(
+            "nexora_art_downloader", ROOT / "scripts" / "download_game_art.py"
+        )
+        downloader = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(downloader)
+        source = io.BytesIO()
+        Image.new("RGB", (1920, 1080), (20, 30, 40)).save(source, format="JPEG")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            destination = Path(temp_dir) / "valorant.jpg"
+            downloader.save_valorant_banner(source.getvalue(), destination)
+            with Image.open(destination) as result:
+                self.assertEqual(result.size, (2400, 540))
+                self.assertAlmostEqual(result.width / result.height, 4.4444, places=3)
+
     def test_valorant_art_fix_preserves_the_original_hero_dimensions_and_cover_layout(self):
         html = app.HTML_UI
         self.assertIn('heroBanner.classList.toggle("valorant-mode", key === "valorant")', html)
         self.assertIn('.hero-banner { height: 248px !important; }', html)
         self.assertIn('.hero-banner.valorant-mode #gameHeroImg { object-fit:cover !important;', html)
-        self.assertIn('object-position:center 34% !important;', html)
+        self.assertIn('object-position:center center !important;', html)
+        self.assertIn('.hero-banner.valorant-mode { height:248px !important; }', html)
+        self.assertIn('transform:none !important;', html)
         self.assertIn('.hero-banner.valorant-mode .hero-backdrop { display:none !important; }', html)
         self.assertNotIn('.hero-banner.valorant-mode { height:', html)
         self.assertNotIn('height:clamp(310px,34vw,430px)', html)
+        self.assertIn("VALORANT_BANNER_SIZE = (2400, 540)", (ROOT / "scripts" / "download_game_art.py").read_text(encoding="utf-8"))
 
     def test_hero_metadata_remains_readable_over_light_artwork(self):
         self.assertIn('class="hero-meta-card"', app.HTML_UI)
