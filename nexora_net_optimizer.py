@@ -566,6 +566,9 @@ def _current_user_sid_string() -> str:
 
     kernel32 = ctypes.windll.kernel32
     advapi32 = ctypes.windll.advapi32
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
     token = ctypes.c_void_p()
     open_token = advapi32.OpenProcessToken
     open_token.restype = ctypes.c_bool
@@ -627,7 +630,7 @@ def _create_dns_named_pipe(parent_pid: int):
     user_sid = _current_user_sid_string()
     security_sddl = f"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{user_sid})"
     if not convert(security_sddl, 1, ctypes.byref(descriptor), None):
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise ctypes.WinError(kernel32.GetLastError())
 
     attributes = SecurityAttributes(
         ctypes.sizeof(SecurityAttributes), descriptor, False
@@ -657,7 +660,7 @@ def _create_dns_named_pipe(parent_pid: int):
         local_free = kernel32.LocalFree
         local_free.argtypes = [ctypes.c_void_p]
         local_free(descriptor)
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise ctypes.WinError(kernel32.GetLastError())
     return pipe, descriptor
 
 
@@ -667,7 +670,7 @@ def _serve_dns_named_pipe_once(pipe_handle, parent_pid: int) -> bool:
     kernel32.ConnectNamedPipe.restype = ctypes.c_bool
     kernel32.ConnectNamedPipe.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     connected = bool(kernel32.ConnectNamedPipe(pipe_handle, None))
-    error = 0 if connected else ctypes.get_last_error()
+    error = 0 if connected else kernel32.GetLastError()
     ERROR_PIPE_CONNECTED = 535
     ERROR_PIPE_LISTENING = 536
     ERROR_NO_DATA = 232
@@ -718,7 +721,7 @@ def _serve_dns_named_pipe_once(pipe_handle, parent_pid: int) -> bool:
             pipe_handle, incoming, len(incoming) - 1,
             ctypes.byref(bytes_read), None,
         ):
-            logging.warning("DNS pipe request read failed with Windows error %s", ctypes.get_last_error())
+            logging.warning("DNS pipe request read failed with Windows error %s", kernel32.GetLastError())
             response = {"ok": False, "msg": "دریافت درخواست DNS ناموفق بود"}
         else:
             response = _handle_dns_worker_payload(
@@ -738,7 +741,7 @@ def _serve_dns_named_pipe_once(pipe_handle, parent_pid: int) -> bool:
             pipe_handle, outgoing, len(outgoing_bytes),
             ctypes.byref(bytes_written), None,
         ):
-            logging.warning("DNS pipe response write failed with Windows error %s", ctypes.get_last_error())
+            logging.warning("DNS pipe response write failed with Windows error %s", kernel32.GetLastError())
         return True
     finally:
         try:
@@ -832,7 +835,7 @@ def _dns_pipe_exchange(request: dict, timeout_ms: int = 15000) -> dict:
         outgoing, len(outgoing) - 1, ctypes.byref(bytes_read),
         int(timeout_ms),
     ):
-        error = ctypes.get_last_error()
+        error = kernel32.GetLastError()
         logging.warning("CallNamedPipeW failed with Windows error %s", error)
         return {"ok": False, "msg": "ارتباط امن با ابزار مدیریتی DNS برقرار نشد"}
     try:
