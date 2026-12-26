@@ -112,6 +112,21 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
         self.assertIn("local_link_quality", ids)
         self.assertNotIn("upstream_packet_loss", ids)
 
+    def test_detects_upstream_jitter_when_gateway_is_stable(self):
+        ping_map = {
+            "1.1.1.1": metric("1.1.1.1", avg=42, loss=0, jitter=31),
+            "8.8.8.8": metric("8.8.8.8", avg=48, loss=0, jitter=28),
+            "9.9.9.9": metric("9.9.9.9", avg=44, loss=0, jitter=34),
+        }
+        optimizer = self._build_optimizer(ping_map=ping_map)
+        result = optimizer.diagnose({
+            "ok": True, "adapter": "Ethernet", "gateway": "192.168.1.1",
+            "dns": "192.168.1.1", "status": "Up",
+        })
+        issue = next(item for item in result["findings"] if item["id"] == "upstream_jitter")
+        self.assertEqual(issue["severity"], "warning")
+        self.assertNotIn("local_link_quality", {item["id"] for item in result["findings"]})
+
     def test_detects_upstream_loss_when_gateway_is_clean_and_multiple_destinations_drop(self):
         ping_map = {
             "1.1.1.1": metric("1.1.1.1", avg=45, loss=16.7),
