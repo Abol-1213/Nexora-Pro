@@ -792,7 +792,7 @@ def run_privileged_dns_worker(parent_pid: int, allowed_user_sid: str) -> int:
 
 
 def _dns_pipe_exchange(request: dict, timeout_ms: int = 45000) -> dict:
-    """Send one bounded JSON request to the per-session elevated worker and return its reply."""
+    """Send one bounded JSON request and retry while the startup worker creates its pipe."""
     parent_pid = os.getpid()
     pipe_name = _dns_pipe_name(parent_pid)
     payload = json.dumps(request, ensure_ascii=False).encode("utf-8")
@@ -808,24 +808,38 @@ def _dns_pipe_exchange(request: dict, timeout_ms: int = 45000) -> dict:
         ctypes.POINTER(ctypes.c_ulong), ctypes.c_ulong,
     ]
     incoming = ctypes.create_string_buffer(payload)
-    outgoing = ctypes.create_string_buffer(16384)
-    bytes_read = ctypes.c_ulong()
-    if not call_pipe(
-        pipe_name, incoming, len(payload),
-        outgoing, len(outgoing) - 1, ctypes.byref(bytes_read),
-        int(timeout_ms),
-    ):
-        error = kernel32.GetLastError()
-        logging.warning("CallNamedPipeW failed with Windows error %s", error)
-        return {"ok": False, "msg": "ارتباط امن با ابزار مدیریتی DNS برقرار نشد"}
-    try:
-        response = json.loads(outgoing.raw[:bytes_read.value].decode("utf-8"))
-        return response if isinstance(response, dict) else {
-            "ok": False, "msg": "پاسخ ابزار مدیریتی DNS معتبر نیست"
-        }
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        logging.exception("Could not decode the elevated DNS worker response")
-        return {"ok": False, "msg": "پاسخ ابزار مدیریتی DNS قابل خواندن نیست"}
+    deadline = time.monotonic() + max(1, int(timeout_ms)) / 1000.0
+    last_error = 0
+
+    while time.monotonic() < deadline:
+        outgoing = ctypes.create_string_buffer(16384)
+        bytes_read = ctypes.c_ulong()
+        wait_ms = min(1000, max(1, int((deadline - time.monotonic()) * 1000)))
+        if call_pipe(
+            pipe_name, incoming, len(payload),
+            outgoing, len(outgoing) - 1, ctypes.byref(bytes_read),
+            wait_ms,
+        ):
+            try:
+                response = json.loads(outgoing.raw[:bytes_read.value].decode("utf-8"))
+                return response if isinstance(response, dict) else {
+                    "ok": False, "msg": "پاسخ ابزار مدیریتی DNS معتبر نیست"
+                }
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                logging.exception("Could not decode the elevated DNS worker response")
+                return {"ok": False, "msg": "پاسخ ابزار مدیریتی DNS قابل خواندن نیست"}
+
+        last_error = kernel32.GetLastError()
+        # The worker may still be starting or another short request may own
+        # its single pipe instance. Retry only these transient conditions.
+        if last_error not in (2, 121, 231, 232):
+            break
+        time.sleep(0.10)
+
+    logging.warning("CallNamedPipeW failed with Windows error %s", last_error)
+    if last_error in (2, 121, 231, 232):
+        return {"ok": False, "msg": "ابزار مدیریتی DNS تا پایان مهلت آماده نشد"}
+    return {"ok": False, "msg": "ارتباط امن با ابزار مدیریتی DNS برقرار نشد"}
 
 
 def start_privileged_dns_worker() -> bool:
