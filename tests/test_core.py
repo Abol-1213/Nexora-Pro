@@ -538,7 +538,7 @@ class CoreTests(unittest.TestCase):
     def test_network_monitor_has_bounded_background_polling(self):
         source = inspect.getsource(app.Api._connection_monitor_loop)
         self.assertIn("self.network_overview()", source)
-        self.assertIn("self._connection_stop.wait(4.0)", source)
+        self.assertIn("self._connection_stop.wait(3.0)", source)
         self.assertIn("history[-24:]", source)
         self.assertIn('"probe_host": probe_host', source)
         self.assertIn('self._probe_external_connection(overview.get("dns", ""))', source)
