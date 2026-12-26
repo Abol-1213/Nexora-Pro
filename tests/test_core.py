@@ -34,11 +34,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.5.0",
+            "tag_name": "v1.5.1",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.5.0",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.5.1",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -46,7 +46,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.5.0")
+        self.assertEqual(result["latest_version"], "1.5.1")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
