@@ -1,5 +1,7 @@
-# Bundled game artwork
+# Bundled game artwork and Nexora branding
 
-The application includes offline SVG covers for Counter-Strike 2, Valorant, Call of Duty, and the general gaming hub. They are original, lightweight vector illustrations and are embedded into the Windows executable by the GitHub Actions build.
+The Windows release bundles local JPEG artwork for Counter-Strike 2, VALORANT, and Call of Duty. The release workflow fetches the game-library artwork from Steam's public asset CDN and VALORANT wallpaper artwork from Riot's official media archive, then packages the images in the executable. The app does not fetch game art at runtime.
 
-Optional raster artwork with the same base names can be placed here; the SVG covers are used first so the default installer always displays a complete set of game images.
+The Nexora logo is generated once by `scripts/create_icon.py`. The same generated PNG is used inside the app, while the ICO is built from that exact PNG for the executable resource, installer, Start Menu and desktop shortcuts.
+
+Game names, logos and artwork remain the property of their respective publishers. They are included only to identify the games in the app.

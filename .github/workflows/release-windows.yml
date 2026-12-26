@@ -54,12 +54,15 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Generate high-resolution Windows icon
+      - name: Generate matching app and Windows icons
         run: python scripts/create_icon.py
+
+      - name: Download authentic offline game artwork
+        run: python scripts/download_game_art.py
 
       - name: Build Windows executable
         run: >-
-          pyinstaller --noconfirm --clean --onefile --windowed --uac-admin
+          pyinstaller --noconfirm --clean --onefile --windowed
           --name NexoraPro --icon assets\nexora.ico
           --add-data "assets;assets" --collect-all webview nexora_net_optimizer.py
 

@@ -82,10 +82,26 @@ class CoreTests(unittest.TestCase):
     def test_game_art_is_local_only_and_never_waits_for_remote_hosts(self):
         import inspect
         art_function = inspect.getsource(app.get_game_art_uri)
+        self.assertIn("cs2.jpg", art_function)
+        self.assertIn("valorant.jpg", art_function)
         self.assertIn("cs2.svg", art_function)
         self.assertIn("valorant.svg", art_function)
+        self.assertLess(art_function.index('"cs2.jpg"'), art_function.index('"cs2.svg"'))
         self.assertNotIn("https://", art_function)
         self.assertNotIn("urlopen", art_function)
+
+    def test_toasts_render_below_the_custom_titlebar_and_above_app_content(self):
+        html = app.HTML_UI
+        toast_start = html.index("  .toast {")
+        toast_end = html.index("  .toast.show", toast_start)
+        toast_css = html[toast_start:toast_end]
+        self.assertIn("top: 54px", toast_css)
+        self.assertIn("z-index: 1201", toast_css)
+        self.assertIn("max-width: calc(100vw - 32px)", toast_css)
+
+    def test_dns_reset_action_is_not_duplicated_between_home_and_settings(self):
+        self.assertEqual(app.HTML_UI.count('onclick="resetDns()"'), 1)
+        self.assertIn('onclick="flushDnsCache()"', app.HTML_UI)
 
     def test_startup_defers_adapter_detection_to_background_thread(self):
         import inspect
@@ -123,13 +139,31 @@ class CoreTests(unittest.TestCase):
         self.assertIn("activate_existing_window", inspect.getsource(app.acquire_single_instance))
         self.assertIn("SetForegroundWindow", inspect.getsource(app.activate_existing_window))
 
-    def test_admin_elevation_is_requested_in_windows_build(self):
+    def test_admin_elevation_is_requested_by_app_not_installer_process(self):
         import inspect
         self.assertIn("ShellExecuteW", inspect.getsource(app.ensure_admin))
         workflow = (ROOT / ".github" / "workflows" / "release-windows.yml").read_text(encoding="utf-8")
-        self.assertIn("--uac-admin", workflow)
+        self.assertNotIn("--uac-admin", workflow)
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
-        self.assertIn("PrivilegesRequired=admin", installer)
+        self.assertIn("PrivilegesRequired=lowest", installer)
+        self.assertIn("Flags: postinstall nowait skipifsilent", installer)
+        self.assertIn('WorkingDir: "{app}"', installer)
+
+    def test_same_generated_logo_source_is_used_for_in_app_and_windows_icon(self):
+        logo_function = inspect.getsource(app.get_logo_data_uri)
+        self.assertLess(logo_function.index("nexora-logo.png"), logo_function.index("nexora-logo.svg"))
+        icon_script = (ROOT / "scripts" / "create_icon.py").read_text(encoding="utf-8")
+        self.assertIn('LOGO_PNG = ROOT / "assets" / "nexora-logo.png"', icon_script)
+        self.assertIn('OUT = ROOT / "assets" / "nexora.ico"', icon_script)
+        self.assertIn('logo.save(LOGO_PNG', icon_script)
+        self.assertIn('logo.save(OUT, format="ICO"', icon_script)
+
+    def test_release_build_packs_real_game_art_before_pyinstaller(self):
+        workflow = (ROOT / ".github" / "workflows" / "release-windows.yml").read_text(encoding="utf-8")
+        self.assertIn("python scripts/download_game_art.py", workflow)
+        downloader = (ROOT / "scripts" / "download_game_art.py").read_text(encoding="utf-8")
+        self.assertIn("VALORANT_OFFICIAL_MEDIA_ZIP", downloader)
+        self.assertIn("library_hero.jpg", downloader)
     def test_dashboard_has_about_page_and_custom_titlebar(self):
         html = app.HTML_UI
         self.assertIn('id="tab-about"', html)

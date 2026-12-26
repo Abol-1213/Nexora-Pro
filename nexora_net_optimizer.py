@@ -56,7 +56,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.0.10"
+APP_VERSION = "1.1.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -244,7 +244,7 @@ def make_solid_png_uri(r: int, g: int, b: int) -> str:
 
 
 def get_logo_data_uri() -> str:
-    p = find_asset_path(("nexora-logo.svg", "nexora-logo.png", "logo.png", "logo.jpg", "nexora.ico"))
+    p = find_asset_path(("nexora-logo.png", "nexora-logo.svg", "logo.png", "logo.jpg", "nexora.ico"))
     if p:
         try:
             return read_file_data_uri(p)
@@ -568,10 +568,12 @@ HTML_UI = r"""<!DOCTYPE html>
   }
 
   .toast {
-    position: fixed; top: 16px; left: 50%; transform: translateX(-50%) translateY(-100px);
+    position: fixed; top: 54px; left: 50%; max-width: calc(100vw - 32px);
+    transform: translateX(-50%) translateY(-120px);
     background: #141925; border: 1px solid var(--gold); color: var(--text);
     padding: 11px 22px; border-radius: 12px; font-size: 13px; font-weight: 700;
-    box-shadow: 0 16px 40px rgba(0,0,0,.6); z-index: 999;
+    line-height: 1.6; text-align: center; direction: rtl; white-space: normal;
+    box-shadow: 0 16px 40px rgba(0,0,0,.6); z-index: 1201;
     transition: transform .3s cubic-bezier(.2,.85,.25,1);
   }
   .toast.show { transform: translateX(-50%) translateY(0); }
@@ -966,7 +968,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .custom-titlebar .window-actions { direction: ltr; margin-left: auto; }
   /* Performance profile: retain the dark/gold visual language with cheaper composition. */
   .sidebar, .top, .card { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
-  .hero-backdrop { filter: none !important; opacity: .20 !important; transform: none !important; }
+  .hero-backdrop { filter: none !important; opacity: .34 !important; transform: none !important; }
   .conn-dot, .scan-bar, .scan-bar::after, .radar::after, .page { animation: none !important; }
   .hero-banner, .toast, .games-menu { box-shadow: 0 8px 20px rgba(0,0,0,.24) !important; }
   .logo-img, .nav-icon, .vip-emblem { box-shadow: none !important; }
@@ -1131,11 +1133,6 @@ HTML_UI = r"""<!DOCTYPE html>
                   <span class="quick-tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M6 7l1 13h10l1-13M9 7V4h6v3M9 11v5M15 11v5"/></svg></span>
                   <strong>پاک‌سازی کش DNS</strong>
                   <small>حذف رکوردهای ذخیره‌شده DNS در ویندوز</small>
-                </button>
-                <button class="quick-tool" onclick="resetDns()">
-                  <span class="quick-tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 1-2.4-5.7L20 8"/><path d="M20 3v5h-5"/></svg></span>
-                  <strong>بازگشت DNS به خودکار</strong>
-                  <small>بازگرداندن دریافت DNS از مودم یا روتر</small>
                 </button>
                 <button class="quick-tool" onclick="openWindowsNetworkSettings()">
                   <span class="quick-tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9h10M7 12h6"/></svg></span>
@@ -1633,7 +1630,12 @@ class Api:
         return True
 
     def game_art_fallback(self, key):
-        fallbacks = {"cs2": ("cs2.svg",), "valorant": ("valorant.svg",), "cod": ("cod.svg",), "general": ("general.svg",)}
+        fallbacks = {
+            "cs2": ("cs2.jpg", "cs2.svg"),
+            "valorant": ("valorant.jpg", "valorant.svg"),
+            "cod": ("cod.jpg", "cod.svg"),
+            "general": ("general.jpg", "general.svg"),
+        }
         path = find_asset_path(fallbacks.get(str(key), ()))
         return read_file_data_uri(path) if path else make_solid_png_uri(40, 46, 62)
 
