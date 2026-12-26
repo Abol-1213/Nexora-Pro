@@ -1,6 +1,6 @@
 # Nexora Pro
 
-Nexora Pro is a Windows desktop utility with a PyWebView interface for DNS configuration, basic ICMP measurements, user sign-up with email OTP, and GitHub Releases update checking.
+Nexora Pro is a Windows desktop utility with a PyWebView interface for DNS configuration, ICMP measurements, connection diagnostics, and GitHub Releases update checking.
 
 > **Network measurement note:** scans measure ICMP response times to configured addresses. They do not create a VPN/relay tunnel or measure the actual UDP route to game servers. Changing DNS does not guarantee lower in-game ping.
 
@@ -31,7 +31,7 @@ Port 465 uses implicit SSL; port 587 uses STARTTLS. Actual delivery depends on v
 
 Download `NexoraPro-Setup.exe` from the GitHub Actions artifact or a GitHub Release and run it. The installer provides a welcome page, installation-folder selection, Start Menu shortcut, optional desktop shortcut, and a finish page with an optional launch action. It installs per-user under `%LOCALAPPDATA%\\Programs\\Nexora Pro` and does not require administrator rights to install.
 
-The app starts normally without administrator privileges. Windows asks for administrator approval only when you apply or reset DNS settings; this is handled by a small one-shot helper while the main window stays open. User accounts and settings are kept under `%LOCALAPPDATA%\\NexoraPro`, outside the installation folder. On first startup, an existing portable `nexora_users.db` beside the old EXE is copied there automatically.
+The app starts normally without administrator privileges. Windows asks for administrator approval only when you apply or reset DNS settings; this is handled by a small one-shot helper while the main window stays open. Closing the main window with its X button or Alt+F4 hides it to the notification area; choose **Exit** from the Nexora tray menu to quit completely. Exit posts a native Windows close message to the WebView2 window, then stops the tray and network workers and releases the single-instance lock.
 
 ## Online updates
 
