@@ -3316,7 +3316,7 @@ HTML_UI = r"""<!DOCTYPE html>
       const caption = document.createElement("span");
       caption.textContent = label;
       const values = document.createElement("strong");
-      values.textContent = optimizerMetricDisplay(oldValue, suffix) + "  ←  " + optimizerMetricDisplay(newValue, suffix);
+      values.textContent = "قبل " + optimizerMetricDisplay(oldValue, suffix) + "  |  بعد " + optimizerMetricDisplay(newValue, suffix);
       tile.append(caption, values);
       grid.appendChild(tile);
     });
@@ -4292,10 +4292,12 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             refreshed_overview = self.network_overview()
             if not refreshed_overview.get("ok"):
                 refreshed_overview = overview
+            # Once Windows settings have been changed, finish the verification even if
+            # the user cancels the initial scan; this records the actual final state.
             verify_engine = InternetOptimizer(
                 command_runner=run_hidden,
                 progress_callback=lambda update: publish_scan_progress(update, 64, 34, "verifying"),
-                cancel_event=self._internet_optimizer_cancel,
+                cancel_event=threading.Event(),
             )
             verified = verify_engine.diagnose(refreshed_overview)
             if verified.get("cancelled") or self._internet_optimizer_cancel.is_set():
@@ -4401,10 +4403,13 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
         """Ask the current diagnostic worker to stop between bounded network probes."""
         with self._internet_optimizer_lock:
             if not self._internet_optimizer_state.get("running"):
-                return {"ok": False, "msg": "تحلیلی در حال اجرا نیست"}
+                return {"ok": False, "msg": "عملیاتی در حال اجرا نیست"}
+            phase = str(self._internet_optimizer_state.get("phase") or "")
+            if phase in ("optimizing", "verifying"):
+                return {"ok": False, "msg": "تغییرات اعمال شده‌اند؛ سنجش نهایی برای ثبت نتیجه ادامه پیدا می‌کند"}
             self._internet_optimizer_cancel.set()
-            self._internet_optimizer_state["message"] = "درخواست توقف ثبت شد…"
-        return {"ok": True, "msg": "درخواست توقف تحلیل ثبت شد"}
+            self._internet_optimizer_state["message"] = "درخواست توقف ثبت شد"
+        return {"ok": True, "msg": "درخواست توقف ثبت شد"}
 
     def restore_optimizer_dns(self):
         """Restore the adapter DNS settings captured before an automatic DNS repair."""
