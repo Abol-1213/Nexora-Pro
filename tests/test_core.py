@@ -31,11 +31,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.8",
+            "tag_name": "v1.2.9",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.8",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.9",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -43,7 +43,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.2.8")
+        self.assertEqual(result["latest_version"], "1.2.9")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -105,11 +105,16 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(app.HTML_UI.count('onclick="resetDns()"'), 1)
         self.assertIn('onclick="flushDnsCache()"', app.HTML_UI)
 
-    def test_startup_defers_adapter_detection_to_background_thread(self):
+    def test_startup_defers_adapter_detection_until_the_window_is_visible(self):
         import inspect
         init_source = inspect.getsource(app.Api.__init__)
-        self.assertIn("threading.Thread", init_source)
-        self.assertIn("_detect_adapter", init_source)
+        background_source = inspect.getsource(app.Api.start_background_services)
+        main_source = inspect.getsource(app.main)
+        self.assertIn("_background_started", init_source)
+        self.assertNotIn("threading.Thread", init_source)
+        self.assertIn("threading.Thread", background_source)
+        self.assertIn("window.events.shown += on_window_shown", main_source)
+        self.assertIn("api.start_background_services()", main_source)
         self.assertIn("در حال شناسایی شبکه", init_source)
 
     def test_ui_uses_local_system_font_and_low_cost_rendering(self):
@@ -143,15 +148,45 @@ class CoreTests(unittest.TestCase):
         self.assertIn("activate_existing_window", inspect.getsource(app.acquire_single_instance))
         self.assertIn("SetForegroundWindow", inspect.getsource(app.activate_existing_window))
 
-    def test_admin_elevation_is_requested_by_app_not_installer_process(self):
+    def test_app_starts_without_uac_and_elevates_only_dns_operations(self):
         import inspect
-        self.assertIn("ShellExecuteW", inspect.getsource(app.ensure_admin))
+        main_source = inspect.getsource(app.main)
+        self.assertNotIn("ensure_admin", main_source)
+        self.assertIn("acquire_single_instance", main_source)
+        self.assertIn("--apply-dns-request", main_source)
+        self.assertIn("_launch_privileged_dns_request", inspect.getsource(app.Api.connect_dns))
+        self.assertIn("_launch_privileged_dns_request", inspect.getsource(app.Api.reset_dns))
+        self.assertIn("ShellExecuteW", inspect.getsource(app.Api._launch_privileged_dns_request))
+        self.assertIn("get_privileged_dns_result", app.HTML_UI)
+        helper_source = inspect.getsource(app.apply_privileged_dns_request)
+        self.assertIn("_execute_dns_action", helper_source)
         workflow = (ROOT / ".github" / "workflows" / "release-windows.yml").read_text(encoding="utf-8")
         self.assertNotIn("--uac-admin", workflow)
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
         self.assertIn("PrivilegesRequired=lowest", installer)
         self.assertIn("Flags: postinstall nowait skipifsilent", installer)
         self.assertIn('WorkingDir: "{app}"', installer)
+
+    def test_dns_action_rejects_invalid_addresses_before_running_netsh(self):
+        with patch.object(app, "run_hidden") as runner:
+            result = app._execute_dns_action({
+                "action": "connect", "adapter": "Wi-Fi",
+                "primary": "not-an-ip", "secondary": "1.0.0.1",
+            })
+        self.assertFalse(result["ok"])
+        runner.assert_not_called()
+
+    def test_dns_action_uses_bounded_validated_commands(self):
+        with patch.object(app, "run_hidden", return_value=MagicMock(returncode=0)) as runner:
+            result = app._execute_dns_action({
+                "action": "connect", "name": "Cloudflare",
+                "adapter": "Wi-Fi", "primary": "1.1.1.1", "secondary": "1.0.0.1",
+            })
+        self.assertTrue(result["ok"])
+        self.assertEqual(runner.call_count, 3)
+        self.assertEqual(runner.call_args_list[0].args[0][0], "netsh")
+        self.assertEqual(runner.call_args_list[0].kwargs["timeout"], 12)
+        self.assertEqual(runner.call_args_list[-1].args[0], ["ipconfig", "/flushdns"])
 
     def test_same_generated_logo_source_is_used_for_in_app_and_windows_icon(self):
         logo_function = inspect.getsource(app.get_logo_data_uri)
@@ -385,7 +420,11 @@ class CoreTests(unittest.TestCase):
         self.assertIn('"probe_host": probe_host', source)
         self.assertIn('self._probe_external_connection(overview.get("dns", ""))', source)
         self.assertIn('history = [] if previous_host != probe_host', source)
-        self.assertIn("threading.Thread(target=self._connection_monitor_loop", inspect.getsource(app.Api.__init__))
+        init_source = inspect.getsource(app.Api.__init__)
+        background_source = inspect.getsource(app.Api.start_background_services)
+        self.assertNotIn("threading.Thread", init_source)
+        self.assertIn("threading.Thread(target=self._connection_monitor_loop", background_source)
+        self.assertIn("_background_started", init_source)
 
     def test_large_game_art_is_loaded_only_when_requested(self):
         source = inspect.getsource(app.Api.__init__)
@@ -453,8 +492,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.7', html)
-        self.assertIn('id="aboutVersion">1.2.7', html)
+        self.assertIn('id="currentVersion">1.2.8', html)
+        self.assertIn('id="aboutVersion">1.2.8', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")

@@ -60,7 +60,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.7"
+APP_VERSION = "1.2.8"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -80,6 +80,7 @@ def _configure_logging():
 
 
 _configure_logging()
+APP_START_TIME = time.perf_counter()
 
 UPDATE_LOCK = threading.Lock()
 UPDATE_PROGRESS = {"state":"idle","percent":0,"downloaded":0,"total":0,"message":"","version":""}
@@ -480,6 +481,104 @@ def run_hidden(cmd, timeout=12):
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         timeout=timeout,
     )
+
+
+def _dns_request_files(request_id: str):
+    """Resolve a strictly validated request ID to files inside the current user's data folder."""
+    if not re.fullmatch(r"[a-f0-9]{32}", str(request_id or "")):
+        return None
+    directory = Path(USER_DATA_DIR) / "dns_requests"
+    return (
+        directory / f"{request_id}.request.json",
+        directory / f"{request_id}.result.json",
+    )
+
+
+def _execute_dns_action(request: dict) -> dict:
+    """Apply one validated DNS operation. This function never executes arbitrary commands."""
+    try:
+        action = str(request.get("action", "")).strip().lower()
+        adapter = str(request.get("adapter", "")).strip()
+        if not adapter or len(adapter) > 128 or any(ord(char) < 32 for char in adapter):
+            return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
+
+        if action == "connect":
+            try:
+                primary = ipaddress.ip_address(str(request.get("primary", "")).strip())
+                secondary = ipaddress.ip_address(str(request.get("secondary", "")).strip())
+            except ValueError:
+                return {"ok": False, "msg": "نشانی DNS معتبر نیست"}
+            if primary.version != 4 or secondary.version != 4:
+                return {"ok": False, "msg": "در حال حاضر فقط نشانی DNS از نوع IPv4 پشتیبانی می‌شود"}
+
+            name = str(request.get("name", "سرور DNS")).strip()[:128] or "سرور DNS"
+            first = run_hidden(
+                ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "static", str(primary)],
+                timeout=12,
+            )
+            if first.returncode != 0:
+                return {"ok": False, "msg": "تنظیم DNS اصلی انجام نشد؛ کارت شبکه را بررسی کنید"}
+            second = run_hidden(
+                ["netsh", "interface", "ip", "add", "dns", f"name={adapter}", str(secondary), "index=2"],
+                timeout=12,
+            )
+            if second.returncode != 0:
+                logging.error("Could not apply secondary DNS to adapter %s", adapter)
+                return {"ok": False, "msg": "DNS اصلی تنظیم شد اما DNS دوم اعمال نشد"}
+            message = f"متصل شد به {name}"
+        elif action == "reset":
+            first = run_hidden(
+                ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "dhcp"],
+                timeout=12,
+            )
+            if first.returncode != 0:
+                return {"ok": False, "msg": "بازنشانی DNS انجام نشد؛ کارت شبکه را بررسی کنید"}
+            message = "تنظیمات DNS بازنشانی شد"
+        else:
+            return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
+
+        try:
+            flush = run_hidden(["ipconfig", "/flushdns"], timeout=12)
+            if flush.returncode != 0:
+                logging.warning("DNS was changed but the local DNS cache could not be flushed")
+        except Exception:
+            logging.exception("Could not flush the local DNS cache after changing DNS")
+        return {"ok": True, "msg": message}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        logging.exception("DNS operation failed")
+        return {"ok": False, "msg": "اجرای عملیات DNS با خطا روبه‌رو شد"}
+
+
+def apply_privileged_dns_request(request_id: str) -> int:
+    """Elevated one-shot helper. It accepts only a short-lived, validated DNS request."""
+    paths = _dns_request_files(request_id)
+    if not paths:
+        return 2
+    request_path, result_path = paths
+    try:
+        if not is_admin():
+            result = {"ok": False, "msg": "دسترسی مدیر برای تغییر DNS دریافت نشد"}
+        else:
+            request = json.loads(request_path.read_text(encoding="utf-8"))
+            created_at = float(request.get("created_at", 0))
+            if not created_at or time.time() - created_at > 120:
+                result = {"ok": False, "msg": "مهلت درخواست تغییر DNS به پایان رسیده است"}
+            else:
+                result = _execute_dns_action(request)
+    except FileNotFoundError:
+        result = {"ok": False, "msg": "درخواست تغییر DNS پیدا نشد"}
+    except Exception:
+        logging.exception("Elevated DNS helper failed")
+        result = {"ok": False, "msg": "اجرای عملیات DNS با دسترسی مدیر ناموفق بود"}
+
+    try:
+        temporary = result_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary, result_path)
+    except OSError:
+        logging.exception("Could not save the elevated DNS result")
+        return 1
+    return 0 if result.get("ok") else 1
 
 
 def get_adapter() -> str:
@@ -1162,6 +1261,28 @@ HTML_UI = r"""<!DOCTYPE html>
     .nav:hover .nav-icon,.nav:hover .nav-icon svg,.nav:hover > span:last-child,.connection-refresh-btn:hover { transform:none !important; animation:none !important; }
   }
 
+
+  /* NEXORA 1.2.8: keep the interface stable and reduce continuous GPU compositing. */
+  .sidebar, .top, .card, .hero-meta-card {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .hero-backdrop { display: none !important; }
+  .conn-dot, .page, .scan-bar, .scan-bar::after, .radar::after,
+  .nav:hover .nav-icon-settings svg, .nav:hover .nav-icon-games svg,
+  .nav:hover .nav-icon-about svg {
+    animation: none !important;
+  }
+  .nav:hover, .nav:hover .nav-icon, .nav:hover > span:last-child,
+  .nav:hover .nav-icon svg {
+    transform: none !important;
+    box-shadow: none !important;
+  }
+  .card, .kpi, .network-stat-card, .network-status-hero, .hero-banner,
+  .sidebar, .top {
+    box-shadow: none !important;
+  }
+
 </style>
 </head>
 <body>
@@ -1682,6 +1803,7 @@ HTML_UI = r"""<!DOCTYPE html>
     });
     applyGameHero(gameKey);
     startConnectionMonitorUI();
+    await window.pywebview.api.ui_ready();
   }
 
   function renderTable(targetId, rows, vip) {
@@ -1777,14 +1899,27 @@ HTML_UI = r"""<!DOCTYPE html>
     }
   }
 
+  async function waitForPrivilegedDnsResult(requestId) {
+    for (let attempt = 0; attempt < 160; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      const result = await window.pywebview.api.get_privileged_dns_result(requestId);
+      if (!result || !result.pending) return result || { ok: false, msg: "نتیجه عملیات DNS دریافت نشد" };
+    }
+    return { ok: false, pending: false, msg: "تأیید دسترسی مدیر بیش از حد طول کشید؛ دوباره تلاش کنید" };
+  }
+
   async function connectDns(name, p, s) {
     try {
-      const result = await window.pywebview.api.connect_dns(name, p, s);
+      let result = await window.pywebview.api.connect_dns(name, p, s);
+      if (result.pending) {
+        notify(result.msg || "در انتظار تأیید ویندوز…");
+        result = await waitForPrivilegedDnsResult(result.request_id);
+      }
       if (result.ok) document.getElementById("kpiActive").textContent = p;
       notify(result.msg, !result.ok);
       return !!result.ok;
     } catch (error) {
-      notify("اتصال به سرور DNS انجام نشد؛ وضعیت دسترسی مدیر را بررسی کنید", true);
+      notify("اتصال به سرور DNS انجام نشد؛ درخواست دسترسی مدیر را بررسی کنید", true);
       return false;
     }
   }
@@ -1808,9 +1943,17 @@ HTML_UI = r"""<!DOCTYPE html>
   }
 
   async function resetDns() {
-    const r = await window.pywebview.api.reset_dns();
-    if (r.ok) document.getElementById("kpiActive").textContent = "DHCP";
-    notify(r.msg, !r.ok);
+    try {
+      let result = await window.pywebview.api.reset_dns();
+      if (result.pending) {
+        notify(result.msg || "در انتظار تأیید ویندوز…");
+        result = await waitForPrivilegedDnsResult(result.request_id);
+      }
+      if (result.ok) document.getElementById("kpiActive").textContent = "DHCP";
+      notify(result.msg, !result.ok);
+    } catch (error) {
+      notify("بازنشانی DNS انجام نشد؛ درخواست دسترسی مدیر را بررسی کنید", true);
+    }
   }
 
   function renderConnectionChart(history) {
@@ -2161,9 +2304,26 @@ class Api:
             "latency_ms": None, "probe_host": "", "probe_method": "",
             "updated_at": None, "history": [],
         }
-        # Slow Windows discovery and periodic probes stay off the UI/bridge thread.
+        self._background_start_lock = threading.Lock()
+        self._background_started = False
+        logging.info("Application API and startup assets initialized in %.2fs", time.perf_counter() - APP_START_TIME)
+
+    def start_background_services(self):
+        """Start non-essential network discovery only after the first window is visible."""
+        with self._background_start_lock:
+            if self._background_started:
+                return False
+            self._background_started = True
         threading.Thread(target=self._detect_adapter, name="NexoraAdapterDetect", daemon=True).start()
         threading.Thread(target=self._connection_monitor_loop, name="NexoraConnectionMonitor", daemon=True).start()
+        logging.info("Background network services started after window display")
+        return True
+
+    def ui_ready(self):
+        """Mark the first UI render complete and ensure deferred services have started."""
+        self.start_background_services()
+        logging.info("Initial UI became ready after %.2fs", time.perf_counter() - APP_START_TIME)
+        return True
 
     def _detect_adapter(self):
         try:
@@ -2806,53 +2966,109 @@ try {{
         rows.sort(key=lambda x: (int(x.get("loss", 100)) >= 100, float(x.get("score", 9999))))
         return rows
 
+    def _launch_privileged_dns_request(self, request: dict):
+        """Request UAC only for a DNS change, leaving the normal UI process unelevated."""
+        if sys.platform != "win32":
+            return {"ok": False, "msg": "تغییر DNS با دسترسی مدیر فقط در ویندوز امکان‌پذیر است"}
+        request_id = secrets.token_hex(16)
+        request_dir = Path(USER_DATA_DIR) / "dns_requests"
+        request_dir.mkdir(parents=True, exist_ok=True)
+        request_path, _ = _dns_request_files(request_id)
+        payload = dict(request)
+        payload["created_at"] = time.time()
+        try:
+            request_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            arguments = ["--apply-dns-request", request_id]
+            if not getattr(sys, "frozen", False):
+                arguments.insert(0, os.path.abspath(__file__))
+            params = subprocess.list2cmdline(arguments)
+            shell32 = ctypes.windll.shell32
+            shell32.ShellExecuteW.restype = ctypes.c_void_p
+            shell32.ShellExecuteW.argtypes = [
+                ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int,
+            ]
+            launched = shell32.ShellExecuteW(None, "runas", sys.executable, params, BASE_DIR, 0)
+            if not launched or int(launched) <= 32:
+                request_path.unlink(missing_ok=True)
+                return {"ok": False, "msg": "درخواست دسترسی مدیر تأیید نشد؛ عملیات DNS انجام نشد"}
+        except Exception:
+            logging.exception("Could not start the elevated DNS helper")
+            try:
+                request_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {"ok": False, "msg": "باز کردن پنجره دسترسی مدیر ناموفق بود"}
+        return {
+            "ok": True, "pending": True, "request_id": request_id,
+            "msg": "برای تغییر DNS، درخواست دسترسی ویندوز را تأیید کنید",
+        }
+
+    def get_privileged_dns_result(self, request_id):
+        """Poll the short-lived result written by the elevated DNS helper."""
+        paths = _dns_request_files(str(request_id or ""))
+        if not paths:
+            return {"ok": False, "pending": False, "msg": "شناسه درخواست معتبر نیست"}
+        request_path, result_path = paths
+        if not result_path.is_file():
+            try:
+                request = json.loads(request_path.read_text(encoding="utf-8"))
+                age = time.time() - float(request.get("created_at", 0))
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                return {"ok": False, "pending": False, "msg": "درخواست تغییر DNS پیدا نشد"}
+            if age > 90:
+                request_path.unlink(missing_ok=True)
+                return {"ok": False, "pending": False, "msg": "درخواست دسترسی مدیر انجام نشد یا مهلت آن پایان یافت"}
+            return {"ok": True, "pending": True}
+        try:
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            logging.exception("Could not read the elevated DNS result")
+            result = {"ok": False, "msg": "نتیجه تغییر DNS قابل خواندن نیست"}
+        for path in (request_path, result_path):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logging.warning("Could not remove temporary DNS request file %s", path)
+        if result.get("ok"):
+            self._connection_refresh_requested.set()
+        result["pending"] = False
+        return result
+
     def connect_dns(self, name, primary, secondary):
+        if not self._adapter_ready.wait(timeout=8):
+            return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ لحظه‌ای بعد دوباره تلاش کنید"}
+        try:
+            primary_ip = ipaddress.ip_address(str(primary).strip())
+            secondary_ip = ipaddress.ip_address(str(secondary).strip())
+        except ValueError:
+            return {"ok": False, "msg": "نشانی DNS معتبر نیست"}
+        if primary_ip.version != 4 or secondary_ip.version != 4:
+            return {"ok": False, "msg": "در حال حاضر فقط نشانی DNS از نوع IPv4 پشتیبانی می‌شود"}
+        request = {
+            "action": "connect", "name": str(name or "سرور DNS")[:128],
+            "adapter": self.adapter, "primary": str(primary_ip), "secondary": str(secondary_ip),
+        }
         if not is_admin():
-            return {"ok": False, "msg": "برنامه را با دسترسی مدیر اجرا کنید"}
-        r1 = run_hidden(["netsh", "interface", "ip", "set", "dns", f"name={self.adapter}", "static", primary])
-        if r1.returncode != 0:
-            return {"ok": False, "msg": "خطا در تنظیم DNS"}
-        r2 = run_hidden(["netsh", "interface", "ip", "add", "dns", f"name={self.adapter}", secondary, "index=2"])
-        if r2.returncode != 0:
-            logging.error("Could not apply secondary DNS to adapter %s", self.adapter)
-            return {"ok": False, "msg": "DNS اصلی تنظیم شد اما DNS دوم اعمال نشد"}
-        run_hidden(["ipconfig", "/flushdns"])
-        self._connection_refresh_requested.set()
-        return {"ok": True, "msg": f"متصل شد به {name}"}
+            return self._launch_privileged_dns_request(request)
+        result = _execute_dns_action(request)
+        if result.get("ok"):
+            self._connection_refresh_requested.set()
+        return result
 
     def reset_dns(self):
+        if not self._adapter_ready.wait(timeout=8):
+            return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ لحظه‌ای بعد دوباره تلاش کنید"}
+        request = {"action": "reset", "adapter": self.adapter}
         if not is_admin():
-            return {"ok": False, "msg": "برنامه را با دسترسی مدیر اجرا کنید"}
-        r1 = run_hidden(["netsh", "interface", "ip", "set", "dns", f"name={self.adapter}", "dhcp"])
-        if r1.returncode != 0:
-            return {"ok": False, "msg": "خطا در بازنشانی DNS"}
-        run_hidden(["ipconfig", "/flushdns"])
-        self._connection_refresh_requested.set()
-        return {"ok": True, "msg": "تنظیمات DNS بازنشانی شد"}
-
+            return self._launch_privileged_dns_request(request)
+        result = _execute_dns_action(request)
+        if result.get("ok"):
+            self._connection_refresh_requested.set()
+        return result
 
 
 _SINGLE_INSTANCE_HANDLE = None
-
-
-def ensure_admin() -> bool:
-    """Relaunch the app elevated once; the executable manifest also requests admin rights."""
-    if sys.platform != "win32" or is_admin():
-        return True
-    try:
-        if getattr(sys, "frozen", False):
-            params = subprocess.list2cmdline(sys.argv[1:])
-        else:
-            params = subprocess.list2cmdline([os.path.abspath(__file__), *sys.argv[1:]])
-        result = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
-        if result <= 32:
-            logging.error("Administrator elevation was not started (ShellExecute=%s)", result)
-            ctypes.windll.user32.MessageBoxW(None, "برای اجرای Nexora Pro باید دسترسی مدیر را تأیید کنید", "Nexora Pro", 0x10)
-            return False
-        return False  # The elevated child will continue; this process must exit.
-    except Exception:
-        logging.exception("Could not request administrator privileges")
-        return False
 
 
 def activate_existing_window(title: str) -> bool:
@@ -2962,20 +3178,28 @@ def start_system_tray(api):
 
 
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--apply-dns-request":
+        raise SystemExit(apply_privileged_dns_request(sys.argv[2]))
+
     title = "Nexora Pro"
-    if not ensure_admin():
-        return
     if not acquire_single_instance(title):
         return
     init_db()
     api = Api()
     window = webview.create_window(title, html=build_startup_html(api), js_api=api, width=1360, height=900, min_size=(1080, 740), resizable=True, frameless=True, easy_drag=False)
     api.window = window
-    window.events.shown += lambda: apply_windows_icon(title)
+
+    def on_window_shown():
+        apply_windows_icon(title)
+        api.start_background_services()
+        if api.tray_icon is None:
+            start_system_tray(api)
+        logging.info("Main window became visible after %.2fs", time.perf_counter() - APP_START_TIME)
+
+    window.events.shown += on_window_shown
     window.events.closing += api.handle_window_closing
     window.events.maximized += lambda: setattr(api, "_is_maximized", True)
     window.events.restored += lambda: setattr(api, "_is_maximized", False)
-    start_system_tray(api)
     try:
         webview.start(debug=False)
     finally:
