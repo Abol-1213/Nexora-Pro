@@ -377,7 +377,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         if gateway_has_metrics:
             latency_limit = 35.0 if is_wifi else 18.0
             gateway_degraded = (
-                (gateway_loss is not None and gateway_loss >= 8.0)
+                (gateway_loss is not None and gateway_loss >= 16.0)
                 or (gateway_avg is not None and gateway_avg > latency_limit)
                 or (gateway_jitter is not None and gateway_jitter > 12.0)
             )
