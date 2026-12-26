@@ -62,6 +62,8 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
 APP_VERSION = "1.3.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
+DNS_REQUEST_DIR = Path(USER_DATA_DIR) / "dns_requests"
+_DNS_WORKER_START_ERROR = ""
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
 
@@ -472,46 +474,6 @@ def is_admin() -> bool:
         return False
 
 
-def ensure_admin_startup() -> bool:
-    """Relaunch the normal UI process elevated once, before creating its UI or workers."""
-    if sys.platform != "win32" or is_admin():
-        return True
-
-    try:
-        arguments = list(sys.argv[1:])
-        if not getattr(sys, "frozen", False):
-            arguments.insert(0, os.path.abspath(__file__))
-        parameters = subprocess.list2cmdline(arguments)
-
-        shell32 = ctypes.windll.shell32
-        shell32.ShellExecuteW.restype = ctypes.c_void_p
-        shell32.ShellExecuteW.argtypes = [
-            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
-            ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int,
-        ]
-        launched = shell32.ShellExecuteW(
-            None, "runas", sys.executable, parameters, BASE_DIR, 1
-        )
-        if launched and int(launched) > 32:
-            logging.info("Requested administrator startup; elevated process was launched")
-            return False
-
-        logging.warning("Administrator startup was cancelled or rejected")
-        try:
-            ctypes.windll.user32.MessageBoxW(
-                None,
-                "برای اجرای NEXORA PRO باید دسترسی مدیر ویندوز را تأیید کنید.",
-                "NEXORA PRO",
-                0x30,
-            )
-        except Exception:
-            pass
-        return False
-    except Exception:
-        logging.exception("Could not relaunch NEXORA PRO with administrator privileges")
-        return False
-
-
 def run_hidden(cmd, timeout=12):
     """Run a hidden Windows command with a bounded wait so the UI cannot hang indefinitely."""
     return subprocess.run(
@@ -524,14 +486,152 @@ def run_hidden(cmd, timeout=12):
 
 
 def _dns_request_files(request_id: str):
-    """Resolve a strictly validated request ID to files inside the current user's data folder."""
+    """Resolve a strictly validated request ID to files in the private local IPC directory."""
     if not re.fullmatch(r"[a-f0-9]{32}", str(request_id or "")):
         return None
-    directory = Path(USER_DATA_DIR) / "dns_requests"
+    directory = Path(DNS_REQUEST_DIR)
     return (
         directory / f"{request_id}.request.json",
         directory / f"{request_id}.result.json",
     )
+
+
+def _dns_worker_ready_path(parent_pid: int):
+    """Return the readiness marker shared by the UI and its matching elevated worker."""
+    if not isinstance(parent_pid, int) or parent_pid <= 0:
+        return None
+    return Path(DNS_REQUEST_DIR) / f"worker-{parent_pid}.ready"
+
+
+def _parent_process_is_alive(parent_pid: int) -> bool:
+    """Check a Windows process handle without polling or blocking the UI process."""
+    if sys.platform != "win32" or not isinstance(parent_pid, int) or parent_pid <= 0:
+        return False
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = kernel32.OpenProcess(0x00100000, False, parent_pid)
+        if not handle:
+            return False
+        try:
+            return kernel32.WaitForSingleObject(handle, 0) == 0x00000102
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        logging.exception("Could not check the parent UI process for the DNS worker")
+        return False
+
+
+def run_privileged_dns_worker(parent_pid: int, request_directory: str) -> int:
+    """Serve validated DNS requests in a separate elevated process; never host WebView2 here."""
+    global DNS_REQUEST_DIR
+    if sys.platform != "win32" or not is_admin():
+        return 2
+    try:
+        parent_pid = int(parent_pid)
+    except (TypeError, ValueError):
+        return 2
+    if parent_pid <= 0 or parent_pid == os.getpid():
+        return 2
+
+    request_dir = Path(request_directory).resolve()
+    if not request_dir.is_absolute():
+        return 2
+    DNS_REQUEST_DIR = request_dir
+    ready_path = _dns_worker_ready_path(parent_pid)
+    if not ready_path:
+        return 2
+
+    try:
+        request_dir.mkdir(parents=True, exist_ok=True)
+        ready_path.write_text(json.dumps({
+            "pid": os.getpid(),
+            "parent_pid": parent_pid,
+            "started_at": time.time(),
+        }), encoding="utf-8")
+        logging.info("Elevated DNS worker started for UI process %s", parent_pid)
+
+        while _parent_process_is_alive(parent_pid):
+            for request_path in request_dir.glob("*.request.json"):
+                request_id = request_path.name[:-len(".request.json")]
+                paths = _dns_request_files(request_id)
+                if not paths:
+                    continue
+                _, result_path = paths
+                if result_path.exists():
+                    continue
+                try:
+                    request = json.loads(request_path.read_text(encoding="utf-8"))
+                    created_at = float(request.get("created_at", 0))
+                    if not created_at or time.time() - created_at > 120:
+                        result = {"ok": False, "msg": "مهلت درخواست عملیات DNS به پایان رسیده است"}
+                    else:
+                        result = _execute_dns_action(request)
+                except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                    logging.exception("Elevated DNS worker could not read request %s", request_id)
+                    result = {"ok": False, "msg": "درخواست DNS معتبر یا قابل خواندن نیست"}
+                except Exception:
+                    logging.exception("Elevated DNS worker failed request %s", request_id)
+                    result = {"ok": False, "msg": "اجرای عملیات DNS با دسترسی مدیر ناموفق بود"}
+                try:
+                    temporary = result_path.with_suffix(".tmp")
+                    temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                    os.replace(temporary, result_path)
+                except OSError:
+                    logging.exception("Elevated DNS worker could not save result %s", request_id)
+            time.sleep(0.25)
+        logging.info("Elevated DNS worker stopped because UI process %s exited", parent_pid)
+        return 0
+    except Exception:
+        logging.exception("Elevated DNS worker could not start")
+        return 1
+    finally:
+        try:
+            ready_path.unlink(missing_ok=True)
+        except OSError:
+            logging.warning("Could not remove DNS worker readiness marker")
+
+
+def start_privileged_dns_worker() -> bool:
+    """Request UAC once at app startup for a small DNS worker, keeping the WebView host unelevated."""
+    global _DNS_WORKER_START_ERROR
+    _DNS_WORKER_START_ERROR = ""
+    if sys.platform != "win32" or is_admin():
+        return True
+
+    parent_pid = os.getpid()
+    ready_path = _dns_worker_ready_path(parent_pid)
+    try:
+        Path(DNS_REQUEST_DIR).mkdir(parents=True, exist_ok=True)
+        if ready_path:
+            ready_path.unlink(missing_ok=True)
+        arguments = ["--dns-worker", str(parent_pid), str(DNS_REQUEST_DIR)]
+        if not getattr(sys, "frozen", False):
+            arguments.insert(0, os.path.abspath(__file__))
+        parameters = subprocess.list2cmdline(arguments)
+
+        shell32 = ctypes.windll.shell32
+        shell32.ShellExecuteW.restype = ctypes.c_void_p
+        shell32.ShellExecuteW.argtypes = [
+            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+            ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int,
+        ]
+        launched = shell32.ShellExecuteW(None, "runas", sys.executable, parameters, BASE_DIR, 0)
+        if launched and int(launched) > 32:
+            logging.info("Requested one startup UAC approval for the separate DNS worker")
+            return True
+
+        _DNS_WORKER_START_ERROR = "دسترسی مدیر هنگام شروع برنامه تأیید نشد"
+        logging.warning("Startup authorization for the elevated DNS worker was cancelled or rejected")
+        return False
+    except Exception:
+        _DNS_WORKER_START_ERROR = "راه‌اندازی ابزار مدیریتی DNS ناموفق بود"
+        logging.exception("Could not start the elevated DNS worker")
+        return False
 
 
 def _execute_dns_action(request: dict) -> dict:
@@ -541,6 +641,18 @@ def _execute_dns_action(request: dict) -> dict:
         adapter = str(request.get("adapter", "")).strip()
         if not adapter or len(adapter) > 128 or any(ord(char) < 32 for char in adapter):
             return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
+
+        if action == "flush":
+            flush = run_hidden(["ipconfig", "/flushdns"], timeout=5)
+            if flush.returncode == 0:
+                return {"ok": True, "msg": "کش DNS ویندوز با موفقیت پاک‌سازی شد"}
+            detail = (flush.stderr or flush.stdout or "").strip()
+            logging.warning("DNS cache flush returned %s: %s", flush.returncode, detail)
+            return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ سرویس DNS Client ویندوز را بررسی کنید"}
+
+        if action in ("connect", "reset"):
+            if not adapter or len(adapter) > 128 or any(ord(char) < 32 for char in adapter):
+                return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
 
         if action == "connect":
             try:
@@ -590,7 +702,7 @@ def _execute_dns_action(request: dict) -> dict:
 
 
 def apply_privileged_dns_request(request_id: str) -> int:
-    """Elevated one-shot helper. It accepts only a short-lived, validated DNS request."""
+    """Backward-compatible one-shot helper for requests created by older app versions."""
     paths = _dns_request_files(request_id)
     if not paths:
         return 2
@@ -2811,21 +2923,19 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             return {"ok": False, "msg": f"خواندن اطلاعات شبکه ناموفق بود ({type(exc).__name__})"}
 
     def flush_dns_cache(self):
-        """Flush the local Windows DNS resolver cache from the already-elevated app."""
+        """Flush the local Windows DNS resolver cache through the startup-authorized worker."""
         if sys.platform != "win32":
             return {"ok": False, "msg": "این ابزار فقط در ویندوز در دسترس است"}
-        if not is_admin():
-            return {"ok": False, "msg": "برای پاک‌سازی کش DNS، دسترسی مدیر ویندوز لازم است"}
-        try:
-            result = run_hidden(["ipconfig", "/flushdns"], timeout=5)
-            if result.returncode == 0:
-                return {"ok": True, "msg": "کش DNS ویندوز با موفقیت پاک‌سازی شد"}
-            detail = (result.stderr or result.stdout or "").strip()
-            logging.warning("DNS cache flush returned %s: %s", result.returncode, detail)
-            return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ سرویس DNS Client ویندوز را بررسی کنید"}
-        except Exception as exc:
-            logging.exception("DNS cache flush failed")
-            return {"ok": False, "msg": f"پاک‌سازی کش DNS انجام نشد ({type(exc).__name__})"}
+        if is_admin():
+            try:
+                result = _execute_dns_action({"action": "flush"})
+                if result.get("ok"):
+                    self._connection_refresh_requested.set()
+                return result
+            except Exception as exc:
+                logging.exception("DNS cache flush failed")
+                return {"ok": False, "msg": f"پاک‌سازی کش DNS انجام نشد ({type(exc).__name__})"}
+        return self._launch_privileged_dns_request({"action": "flush"})
 
     def open_network_settings(self):
         """Open the built-in Windows network status page."""
@@ -3215,41 +3325,34 @@ try {{
         return rows
 
     def _launch_privileged_dns_request(self, request: dict):
-        """Request UAC only for a DNS change, leaving the normal UI process unelevated."""
+        """Queue a DNS operation for the already-authorized startup worker; never prompt again."""
         if sys.platform != "win32":
-            return {"ok": False, "msg": "تغییر DNS با دسترسی مدیر فقط در ویندوز امکان‌پذیر است"}
+            return {"ok": False, "msg": "ابزارهای مدیریتی DNS فقط در ویندوز در دسترس هستند"}
+        ready_path = _dns_worker_ready_path(os.getpid())
+        if not ready_path:
+            return {"ok": False, "msg": "شناسه پردازش برای ابزار مدیریتی DNS معتبر نیست"}
+        deadline = time.monotonic() + 3.0
+        while not ready_path.is_file() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if not ready_path.is_file():
+            message = _DNS_WORKER_START_ERROR or "دسترسی مدیر هنگام شروع برنامه تأیید نشد؛ برنامه را ببندید و دوباره با تأیید پنجره ویندوز اجرا کنید"
+            return {"ok": False, "msg": message}
+
         request_id = secrets.token_hex(16)
-        request_dir = Path(USER_DATA_DIR) / "dns_requests"
-        request_dir.mkdir(parents=True, exist_ok=True)
         request_path, _ = _dns_request_files(request_id)
+        if not request_path:
+            return {"ok": False, "msg": "شناسه درخواست DNS معتبر نیست"}
         payload = dict(request)
         payload["created_at"] = time.time()
         try:
+            Path(DNS_REQUEST_DIR).mkdir(parents=True, exist_ok=True)
             request_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-            arguments = ["--apply-dns-request", request_id]
-            if not getattr(sys, "frozen", False):
-                arguments.insert(0, os.path.abspath(__file__))
-            params = subprocess.list2cmdline(arguments)
-            shell32 = ctypes.windll.shell32
-            shell32.ShellExecuteW.restype = ctypes.c_void_p
-            shell32.ShellExecuteW.argtypes = [
-                ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
-                ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int,
-            ]
-            launched = shell32.ShellExecuteW(None, "runas", sys.executable, params, BASE_DIR, 0)
-            if not launched or int(launched) <= 32:
-                request_path.unlink(missing_ok=True)
-                return {"ok": False, "msg": "درخواست دسترسی مدیر تأیید نشد؛ عملیات DNS انجام نشد"}
-        except Exception:
-            logging.exception("Could not start the elevated DNS helper")
-            try:
-                request_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            return {"ok": False, "msg": "باز کردن پنجره دسترسی مدیر ناموفق بود"}
+        except OSError:
+            logging.exception("Could not queue a privileged DNS request")
+            return {"ok": False, "msg": "ارسال درخواست به ابزار مدیریتی DNS ناموفق بود"}
         return {
             "ok": True, "pending": True, "request_id": request_id,
-            "msg": "برای تغییر DNS، درخواست دسترسی ویندوز را تأیید کنید",
+            "msg": "در حال اجرای عملیات DNS با دسترسی مدیر…",
         }
 
     def get_privileged_dns_result(self, request_id):
@@ -3447,13 +3550,15 @@ def start_system_tray(api):
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--apply-dns-request":
         raise SystemExit(apply_privileged_dns_request(sys.argv[2]))
-
-    if not ensure_admin_startup():
-        return
+    if len(sys.argv) >= 4 and sys.argv[1] == "--dns-worker":
+        raise SystemExit(run_privileged_dns_worker(sys.argv[2], sys.argv[3]))
 
     title = "Nexora Pro"
     if not acquire_single_instance(title):
         return
+
+    # Ask for UAC once at startup, but keep the PyWebView/Edge WebView2 host unelevated.
+    start_privileged_dns_worker()
 
     api = None
     try:
