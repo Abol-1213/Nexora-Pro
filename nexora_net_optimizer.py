@@ -61,7 +61,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 DNS_REQUEST_DIR = Path(USER_DATA_DIR) / "dns_requests"
 DNS_PIPE_PREFIX = r"\\.\pipe\NexoraProDns"
@@ -3832,6 +3832,160 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             )
         return applied
 
+
+    @staticmethod
+    def _is_certificate_verification_error(exc):
+        """Identify TLS trust-chain failures, including URLError-wrapped SSL errors."""
+        pending = [exc]
+        seen = set()
+        while pending:
+            current = pending.pop()
+            if current is None or id(current) in seen:
+                continue
+            seen.add(id(current))
+            if isinstance(current, ssl.SSLCertVerificationError):
+                return True
+            for attribute in ("reason", "__cause__", "__context__"):
+                nested = getattr(current, attribute, None)
+                if isinstance(nested, BaseException):
+                    pending.append(nested)
+            message = str(current).lower()
+            if any(marker in message for marker in (
+                "certificate_verify_failed",
+                "certificate verify failed",
+                "unable to get issuer certificate",
+                "self-signed certificate",
+                "unknown ca",
+            )):
+                return True
+        return False
+
+    def _windows_schannel_curl(self):
+        """Return the inbox Windows curl.exe only when it uses the Windows Schannel trust store."""
+        if sys.platform != "win32":
+            raise RuntimeError("مسیر جایگزین گواهی ویندوز فقط روی ویندوز در دسترس است")
+        system_root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+        candidates = [system_root / "System32" / "curl.exe"]
+        if os.environ.get("PROCESSOR_ARCHITEW6432"):
+            candidates.insert(0, system_root / "Sysnative" / "curl.exe")
+        executable = next((path for path in candidates if path.is_file()), None)
+        if executable is None:
+            raise RuntimeError("ابزار امن curl ویندوز پیدا نشد؛ Windows 10/11 را به‌روزرسانی کنید")
+        try:
+            result = subprocess.run(
+                [str(executable), "--version"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception as exc:
+            raise RuntimeError(f"بررسی ابزار امن دانلود ویندوز ناموفق بود: {exc}") from exc
+        version_text = (result.stdout + "\n" + result.stderr).lower()
+        if result.returncode != 0 or "schannel" not in version_text:
+            raise RuntimeError("curl ویندوز از مخزن گواهی Schannel استفاده نمی‌کند؛ برای امنیت دانلود از آن استفاده نشد")
+        return str(executable)
+
+    def _curl_update_headers(self, request):
+        headers = []
+        for name, value in request.header_items():
+            if "\r" in str(name) or "\n" in str(name) or "\r" in str(value) or "\n" in str(value):
+                raise ValueError("هدر درخواست به‌روزرسانی نامعتبر است")
+            headers.extend(["--header", f"{name}: {value}"])
+        return headers
+
+    def _fetch_update_response_with_schannel(self, request, timeout, max_bytes):
+        """Retry an HTTPS metadata request through Windows Schannel without weakening TLS checks."""
+        if urllib.parse.urlparse(request.full_url).scheme.lower() != "https":
+            raise ValueError("سرویس به‌روزرسانی فقط از HTTPS پشتیبانی می‌کند")
+        curl = self._windows_schannel_curl()
+        with tempfile.TemporaryDirectory(prefix="NexoraProUpdate-") as temp_dir:
+            response_path = Path(temp_dir) / "response.bin"
+            command = [
+                curl, "--silent", "--show-error", "--fail", "--location",
+                "--proto", "=https", "--proto-redir", "=https",
+                "--connect-timeout", str(max(5, min(20, int(timeout)))),
+                "--max-time", str(max(10, int(timeout))),
+                "--max-filesize", str(int(max_bytes)),
+                "--output", str(response_path),
+                "--write-out", "%{url_effective}",
+            ]
+            command.extend(self._curl_update_headers(request))
+            command.append(request.full_url)
+            result = subprocess.run(
+                command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=max(15, int(timeout) + 8),
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "خطای نامشخص curl")[:260].strip()
+                raise RuntimeError(f"اتصال امن ویندوز به سرور آپدیت ناموفق بود: {detail}")
+            final_url = (result.stdout or "").strip()
+            if not final_url.startswith("https://"):
+                raise RuntimeError("مسیر نهایی دریافت اطلاعات به‌روزرسانی امن نیست")
+            if not response_path.is_file():
+                raise RuntimeError("پاسخ سرور به‌روزرسانی دریافت نشد")
+            payload = response_path.read_bytes()
+            if len(payload) > max_bytes:
+                raise ValueError("پاسخ سرویس به‌روزرسانی بیش از حد بزرگ است")
+            return final_url, payload
+
+    def _download_update_with_schannel(self, url, headers, destination, total, version):
+        """Stream a release asset using Windows Schannel after Python TLS trust fails."""
+        if urllib.parse.urlparse(url).scheme.lower() != "https":
+            raise ValueError("نشانی دانلود باید HTTPS باشد")
+        curl = self._windows_schannel_curl()
+        request = urllib.request.Request(url, headers=headers)
+        command = [
+            curl, "--silent", "--show-error", "--fail", "--location",
+            "--retry", "2", "--retry-delay", "1", "--retry-connrefused",
+            "--proto", "=https", "--proto-redir", "=https",
+            "--connect-timeout", "20", "--max-time", "900",
+            "--output", str(destination), "--write-out", "%{url_effective}",
+        ]
+        if total:
+            command.extend(["--max-filesize", str(int(total))])
+        command.extend(self._curl_update_headers(request))
+        command.append(url)
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            while process.poll() is None:
+                try:
+                    downloaded = destination.stat().st_size
+                except OSError:
+                    downloaded = 0
+                percent = min(94, int(downloaded * 94 / total)) if total else 0
+                _set_update_progress(
+                    state="downloading", percent=percent, downloaded=downloaded, total=total,
+                    message="دانلود امن از طریق گواهی ویندوز…", version=version,
+                )
+                time.sleep(0.25)
+            stdout, stderr = process.communicate(timeout=10)
+        except Exception:
+            try:
+                process.kill()
+            except Exception:
+                pass
+            try:
+                process.communicate(timeout=3)
+            except Exception:
+                pass
+            raise
+        if process.returncode != 0:
+            detail = (stderr or stdout or "خطای نامشخص curl")[:260].strip()
+            raise RuntimeError(f"دانلود امن ویندوز ناموفق بود: {detail}")
+        final_url = (stdout or "").strip()
+        if not final_url.startswith("https://"):
+            raise RuntimeError("سرور دانلود به مسیر HTTPS امن منتقل نشد")
+        if not destination.is_file():
+            raise RuntimeError("فایل آپدیت از سرور دریافت نشد")
+        downloaded = destination.stat().st_size
+        if downloaded <= 0:
+            raise RuntimeError("سرور فایل خالی برای آپدیت ارسال کرد")
+        return downloaded
+
     def _fetch_update_response(self, url, headers=None, timeout=18, max_bytes=1024 * 1024):
         """Fetch update metadata with bounded retries and useful transport diagnostics."""
         request = urllib.request.Request(
@@ -3856,6 +4010,9 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
                 raise
             except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError) as exc:
                 last_error = exc
+                if self._is_certificate_verification_error(exc):
+                    logging.warning("Python TLS trust validation failed for %s; retrying with Windows Schannel: %s", url, exc)
+                    return self._fetch_update_response_with_schannel(request, timeout, max_bytes)
                 if attempt == 0:
                     logging.warning("Update request failed for %s; retrying: %s", url, exc)
                     time.sleep(0.7)
@@ -4076,8 +4233,9 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
                 if not sha_url.startswith(prefix):
                     raise ValueError("نشانی فایل SHA-256 معتبر نیست")
                 headers = {"User-Agent": "NexoraPro-Updater"}
-                with urllib.request.urlopen(urllib.request.Request(sha_url, headers=headers), timeout=20) as response:
-                    sha_bytes = response.read(4096)
+                _, sha_bytes = self._fetch_update_response(
+                    sha_url, headers=headers, timeout=20, max_bytes=4096,
+                )
                 if sha_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
                     sha_text = sha_bytes.decode("utf-16", errors="replace")
                 else:
@@ -4101,22 +4259,35 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             headers = {"User-Agent": "NexoraPro-Updater", "Accept": "application/octet-stream"}
             digest_calc = hashlib.sha256()
             downloaded = 0
-            with urllib.request.urlopen(urllib.request.Request(app_url, headers=headers), timeout=90) as response:
-                if not total:
-                    total = int(response.headers.get("Content-Length") or 0)
-                    _set_update_progress(total=total, downloaded=0, state="downloading",
-                                         message="در حال دانلود نسخه جدید…", version=version)
-                with partial_path.open("wb") as output:
-                    while True:
-                        chunk = response.read(128 * 1024)
-                        if not chunk:
-                            break
-                        output.write(chunk)
-                        digest_calc.update(chunk)
-                        downloaded += len(chunk)
-                        percent = min(94, int(downloaded * 94 / total)) if total else 0
-                        _set_update_progress(state="downloading", percent=percent, downloaded=downloaded,
-                                             total=total, message="در حال دانلود نسخه جدید…", version=version)
+            try:
+                with urllib.request.urlopen(urllib.request.Request(app_url, headers=headers), timeout=90) as response:
+                    if not total:
+                        total = int(response.headers.get("Content-Length") or 0)
+                        _set_update_progress(total=total, downloaded=0, state="downloading",
+                                             message="در حال دانلود نسخه جدید…", version=version)
+                    with partial_path.open("wb") as output:
+                        while True:
+                            chunk = response.read(128 * 1024)
+                            if not chunk:
+                                break
+                            output.write(chunk)
+                            digest_calc.update(chunk)
+                            downloaded += len(chunk)
+                            percent = min(94, int(downloaded * 94 / total)) if total else 0
+                            _set_update_progress(state="downloading", percent=percent, downloaded=downloaded,
+                                                 total=total, message="در حال دانلود نسخه جدید…", version=version)
+            except Exception as exc:
+                if not self._is_certificate_verification_error(exc):
+                    raise
+                logging.warning("Python TLS trust validation failed for release asset; using Windows Schannel: %s", exc)
+                try:
+                    partial_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                digest_calc = hashlib.sha256()
+                downloaded = self._download_update_with_schannel(
+                    app_url, headers, partial_path, total, version,
+                )
 
             if total and downloaded != total:
                 raise ValueError("حجم فایل دانلودشده با حجم اعلام‌شده مطابقت ندارد")
