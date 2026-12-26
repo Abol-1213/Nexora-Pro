@@ -33,11 +33,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.4.0",
+            "tag_name": "v1.5.0",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.4.0",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.5.0",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -45,7 +45,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.4.0")
+        self.assertEqual(result["latest_version"], "1.5.0")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -365,6 +365,78 @@ class CoreTests(unittest.TestCase):
         self.assertIn('def run_network_diagnostics(self):', inspect.getsource(app.Api.run_network_diagnostics))
         self.assertIn('def flush_dns_cache(self):', inspect.getsource(app.Api.flush_dns_cache))
 
+    def test_internet_optimizer_page_has_real_diagnostics_and_live_controls(self):
+        html = app.HTML_UI
+        for marker in (
+            'id="tab-optimizer"',
+            'بهینه‌سازی اینترنت',
+            'startInternetOptimization()',
+            'get_internet_optimization_status()',
+            'internetOptimizerGatewayMetric',
+            'internetOptimizerLossMetric',
+            'internetOptimizerFindings',
+            'apply_internet_dns_recommendation',
+            'internetOptimizerProgressFill',
+        ):
+            self.assertIn(marker, html)
+        self.assertIn("from internet_optimizer import InternetOptimizer, DNS_PROFILES", inspect.getsource(app))
+        self.assertIn("def start_internet_optimization(self):", inspect.getsource(app.Api.start_internet_optimization))
+        self.assertIn("threading.Thread(", inspect.getsource(app.Api.start_internet_optimization))
+        self.assertIn("InternetOptimizer(", inspect.getsource(app.Api._run_internet_optimizer_worker))
+
+    def test_optimizer_api_starts_only_one_background_analysis(self):
+        api = object.__new__(app.Api)
+        api._internet_optimizer_lock = threading.Lock()
+        api._internet_optimizer_cancel = threading.Event()
+        api._internet_optimizer_state = {"running": False}
+        api._adapter_ready = threading.Event()
+        api._adapter_ready.set()
+        api._background_threads = []
+        api._internet_optimizer_thread = None
+        fake_thread = MagicMock()
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app.threading, "Thread", return_value=fake_thread) as thread_factory:
+                started = api.start_internet_optimization()
+                rejected = api.start_internet_optimization()
+        self.assertTrue(started["ok"])
+        self.assertFalse(rejected["ok"])
+        thread_factory.assert_called_once()
+        fake_thread.start.assert_called_once()
+        self.assertEqual(len(api._background_threads), 1)
+
+    def test_optimizer_dns_application_requires_the_latest_measured_recommendation(self):
+        api = object.__new__(app.Api)
+        api._internet_optimizer_lock = threading.Lock()
+        api._internet_optimizer_state = {
+            "running": False,
+            "result": {
+                "measured_at": int(time.time()),
+                "dns_recommendation": {"profile_id": "cloudflare"},
+            },
+        }
+        api._adapter_ready = threading.Event()
+        api._adapter_ready.set()
+        api.adapter = "Wi-Fi"
+        api._connection_refresh_requested = threading.Event()
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app, "is_admin", return_value=False):
+                with patch.object(app.Api, "connect_dns", return_value={"ok": True, "msg": "applied"}) as connect:
+                    applied = api.apply_internet_dns_recommendation("cloudflare")
+                    denied = api.apply_internet_dns_recommendation("google")
+        self.assertTrue(applied["ok"])
+        self.assertFalse(denied["ok"])
+        connect.assert_called_once_with("Cloudflare DNS", "1.1.1.1", "1.0.0.1")
+
+    def test_optimizer_does_not_apply_dns_without_a_fresh_report(self):
+        api = object.__new__(app.Api)
+        api._internet_optimizer_lock = threading.Lock()
+        api._internet_optimizer_state = {"running": False, "result": None}
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app.Api, "connect_dns") as connect:
+                result = api.apply_internet_dns_recommendation("cloudflare")
+        self.assertFalse(result["ok"])
+        connect.assert_not_called()
+
     def test_home_dashboard_has_no_vip_promotion_panel(self):
         html = app.HTML_UI
         games = html[html.index('id="tab-games"'):html.index('id="tab-settings"')]
@@ -623,8 +695,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.3.0', html)
-        self.assertIn('id="aboutVersion">1.3.0', html)
+        self.assertIn('id="currentVersion">1.4.0', html)
+        self.assertIn('id="aboutVersion">1.4.0', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
