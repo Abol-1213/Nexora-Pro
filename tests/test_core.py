@@ -30,11 +30,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.5",
+            "tag_name": "v1.2.6",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.5",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.6",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -42,7 +42,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.2.5")
+        self.assertEqual(result["latest_version"], "1.2.6")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -335,8 +335,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.4', html)
-        self.assertIn('id="aboutVersion">1.2.4', html)
+        self.assertIn('id="currentVersion">1.2.5', html)
+        self.assertIn('id="aboutVersion">1.2.5', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
@@ -434,6 +434,14 @@ Pakete: Gesendet = 4, Empfangen = 2, Verloren = 2 (50% Verlust)
         self.assertEqual(rows[0]["name"], "Valve EU Relay")
         self.assertTrue(all(int(row["loss"]) < 100 for row in rows[:1]))
         self.assertTrue(all(int(row["loss"]) >= 100 for row in rows[1:]))
+
+    def test_dashboard_kpis_ignore_unresponsive_servers(self):
+        html = app.HTML_UI
+        self.assertIn("const responsiveRows = rows.filter(row =>", html)
+        self.assertIn("Number(row.loss) < 100 && Number(row.avg) < 999", html)
+        self.assertIn("const bestPing = Math.min(...responsiveRows.map(row => Number(row.avg)));", html)
+        self.assertIn("responsiveRows.reduce((total, row) => total + Number(row.jitter), 0)", html)
+        self.assertIn('document.getElementById("kpiJitter").textContent = "--";', html)
 
     def test_best_server_connection_action_is_available_after_game_scan(self):
         html = app.HTML_UI

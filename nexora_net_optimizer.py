@@ -58,7 +58,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.4"
+APP_VERSION = "1.2.5"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -1485,13 +1485,24 @@ HTML_UI = r"""<!DOCTYPE html>
       setBestServer(best || null);
     }
 
-    if (!vip && rows.length) {
-      const best = rows[0].avg;
-      const avgJitter = (rows.reduce((a, b) => a + b.jitter, 0) / rows.length).toFixed(1);
-      const minLoss = Math.min(...rows.map(r => r.loss));
-      document.getElementById("kpiBest").textContent = best + " ms";
-      document.getElementById("kpiJitter").textContent = avgJitter + " ms";
-      document.getElementById("kpiLoss").textContent = minLoss + "%";
+    if (!vip) {
+      const responsiveRows = rows.filter(row =>
+        Number(row.loss) < 100 && Number(row.avg) < 999 && Number(row.score) < 9999
+      );
+      if (!responsiveRows.length) {
+        document.getElementById("kpiBest").textContent = "--";
+        document.getElementById("kpiJitter").textContent = "--";
+        document.getElementById("kpiLoss").textContent = "--";
+      } else {
+        const bestPing = Math.min(...responsiveRows.map(row => Number(row.avg)));
+        const avgJitter = (
+          responsiveRows.reduce((total, row) => total + Number(row.jitter), 0) / responsiveRows.length
+        ).toFixed(1);
+        const minLoss = Math.min(...responsiveRows.map(row => Number(row.loss)));
+        document.getElementById("kpiBest").textContent = bestPing + " ms";
+        document.getElementById("kpiJitter").textContent = avgJitter + " ms";
+        document.getElementById("kpiLoss").textContent = minLoss + "%";
+      }
     }
   }
 
