@@ -1692,7 +1692,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .optimizer-page { gap:15px; align-content:start; }
   .optimizer-hero {
     position:relative; overflow:hidden; min-height:190px; padding:24px 27px;
-    display:flex; align-items:center; justify-content:space-between; gap:22px;
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:22px;
     border:1px solid rgba(250,204,21,.24);
     background:radial-gradient(circle at 12% 18%,rgba(56,189,248,.13),transparent 30%),radial-gradient(circle at 87% 0%,rgba(250,204,21,.16),transparent 35%),linear-gradient(116deg,#141923,#0a0d13 72%);
   }
@@ -1709,7 +1709,7 @@ HTML_UI = r"""<!DOCTYPE html>
   .optimizer-orbit::after { inset:27px; border-color:rgba(250,204,21,.21); }
   .optimizer-orbit-core { z-index:1; width:65px; height:65px; border-radius:20px; display:grid; place-items:center; color:#ffe28b; background:linear-gradient(145deg,rgba(250,204,21,.22),rgba(56,189,248,.10)); border:1px solid rgba(250,204,21,.34); }
   .optimizer-orbit-core svg { width:32px; height:32px; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round; }
-  .optimizer-progress-panel { display:none; grid-column:1/-1; width:100%; margin-top:3px; padding:12px 14px; border-radius:12px; border:1px solid rgba(250,204,21,.16); background:rgba(3,7,13,.52); gap:8px; }
+  .optimizer-progress-panel { display:none; flex:1 0 100%; width:100%; margin-top:3px; padding:12px 14px; border-radius:12px; border:1px solid rgba(250,204,21,.16); background:rgba(3,7,13,.52); gap:8px; }
   .optimizer-progress-panel.active { display:grid; }
   .optimizer-progress-head { display:flex; justify-content:space-between; align-items:center; gap:12px; color:#dce4ef; font-size:10px; }
   .optimizer-progress-head strong { color:#f6d875; }
