@@ -2,6 +2,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock
 
+import internet_optimizer as optimizer_module
 from internet_optimizer import InternetOptimizer, parse_ping_result
 
 
@@ -336,6 +337,34 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
         })
         self.assertNotIn("not-an-ip", pinged)
         self.assertTrue(result["ok"])
+
+    def test_dns_probe_uses_connected_udp_socket_and_validates_transaction_id(self):
+        client = Mock()
+        client.__enter__ = Mock(return_value=client)
+        client.__exit__ = Mock(return_value=False)
+        response = bytearray(12)
+        response[0:2] = b"\\x12\\x34"
+        response[2:4] = bytes((0x81, 0x80))
+        client.recv.return_value = bytes(response)
+        with patch.object(optimizer_module.socket, "socket", return_value=client):
+            with patch.object(optimizer_module.secrets, "token_bytes", return_value=b"\\x12\\x34"):
+                with patch.object(optimizer_module.time, "perf_counter", side_effect=[1.0, 1.015]):
+                    result = InternetOptimizer()._probe_dns_once("1.1.1.1")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["latency_ms"], 15.0)
+        client.connect.assert_called_once_with(("1.1.1.1", 53))
+        client.send.assert_called_once()
+
+    def test_adapter_statistics_reject_control_characters_before_powershell(self):
+        commands = []
+        optimizer = InternetOptimizer(
+            command_runner=lambda command, timeout=12: (
+                commands.append(command) or subprocess.CompletedProcess(command, 0, "{}", "")
+            )
+        )
+        result = optimizer._read_adapter_stats("Wi-Fi\\n'; Get-Process")
+        self.assertFalse(result["available"])
+        self.assertEqual(commands, [])
 
     def test_power_shell_adapter_name_is_escaped_before_read_only_query(self):
         commands = []
