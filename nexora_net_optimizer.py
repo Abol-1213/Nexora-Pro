@@ -497,13 +497,6 @@ def _dns_request_files(request_id: str):
     )
 
 
-def _dns_worker_ready_path(parent_pid: int):
-    """Return the readiness marker shared by the UI and its matching elevated worker."""
-    if not isinstance(parent_pid, int) or parent_pid <= 0:
-        return None
-    return Path(DNS_REQUEST_DIR) / f"worker-{parent_pid}.ready"
-
-
 def _parent_process_is_alive(parent_pid: int) -> bool:
     """Check a Windows process handle without polling or blocking the UI process."""
     if sys.platform != "win32" or not isinstance(parent_pid, int) or parent_pid <= 0:
