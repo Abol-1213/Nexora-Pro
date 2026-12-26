@@ -49,7 +49,7 @@ The app requests Windows UAC approval at startup for its dedicated DNS worker; t
 
 ## Online updates
 
-The app checks the latest stable GitHub Release in `Abol-1213/Nexora-Pro`. It streams `NexoraPro.exe` directly into a temporary staging folder, shows live download progress, verifies the GitHub SHA-256 digest (or checksum sidecar fallback), then closes the running app, replaces its executable, and relaunches the updated version automatically. No Setup file or manual installer step is presented during in-app updates. User data remains in `%LOCALAPPDATA%\\NexoraPro`.
+The app checks the latest stable GitHub Release in `Abol-1213/Nexora-Pro`. It streams `NexoraPro.exe` directly into a temporary staging folder, shows live download progress, verifies the GitHub SHA-256 digest (or checksum sidecar fallback), then closes the running app, replaces its executable, and relaunches the updated version automatically. If Python's TLS trust validation fails on Windows, the updater retries through the inbox Windows `curl.exe` only when it reports the Schannel backend; this uses the Windows certificate store and still requires valid HTTPS certificates. Certificate verification is never disabled. No Setup file or manual installer step is presented during in-app updates. User data remains in `%LOCALAPPDATA%\\NexoraPro`.
 
 Push a matching version tag (for example `v1.0.0`) to trigger the Windows release workflow. Keep `APP_VERSION` in the source and `VERSION` in sync. GitHub Actions builds the EXE and attaches its checksum.
 
