@@ -379,6 +379,8 @@ class CoreTests(unittest.TestCase):
             'internetOptimizerGatewayMetric',
             'internetOptimizerLossMetric',
             'internetOptimizerFindings',
+            'internetOptimizerTcpReachability',
+            'optimizer-guidance-list',
             'apply_internet_dns_recommendation',
             'internetOptimizerProgressFill',
         ):
@@ -387,6 +389,9 @@ class CoreTests(unittest.TestCase):
         self.assertIn("def start_internet_optimization(self):", inspect.getsource(app.Api.start_internet_optimization))
         self.assertIn("threading.Thread(", inspect.getsource(app.Api.start_internet_optimization))
         self.assertIn("InternetOptimizer(", inspect.getsource(app.Api._run_internet_optimizer_worker))
+        self.assertIn("report.recommendations", app.HTML_UI)
+        self.assertIn('quality[1]', app.HTML_UI)
+        self.assertIn("internetOptimizerTcpReachability", app.HTML_UI)
 
     def test_optimizer_api_starts_only_one_background_analysis(self):
         api = object.__new__(app.Api)
