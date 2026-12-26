@@ -357,7 +357,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         gateway_avg = gateway.get("avg_ms") if gateway else None
         gateway_jitter = gateway.get("jitter_ms") if gateway else None
         wifi_signal = wifi.get("signal_pct")
-        is_wifi = bool(wifi.get("is_wifi") or wifi.get("available"))
+        is_wifi = bool(wifi.get("is_wifi"))
 
         gateway_degraded = False
         if gateway and gateway.get("status") != "no_reply":
@@ -548,8 +548,11 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
 
         self._progress("local", 8, "در حال بررسی کارت شبکه و شاخص‌های محلی")
         stats_before = self.stats_reader(adapter_name)
-        wifi = self.wifi_reader()
-        is_wifi = bool(wifi.get("available")) or bool(re.search(r"wi.?fi|wireless|wlan", adapter_name, re.IGNORECASE))
+        is_wifi = bool(re.search(r"wi.?fi|wireless|wlan|drahtlos", adapter_name, re.IGNORECASE))
+        wifi = self.wifi_reader() if is_wifi else {
+            "available": False, "signal_pct": None, "channel": None,
+            "radio_type": "", "is_wifi": False,
+        }
         wifi["is_wifi"] = is_wifi
 
         targets = list(PUBLIC_TARGETS)
