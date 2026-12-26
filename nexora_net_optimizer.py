@@ -60,7 +60,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.9"
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -472,6 +472,46 @@ def is_admin() -> bool:
         return False
 
 
+def ensure_admin_startup() -> bool:
+    """Relaunch the normal UI process elevated once, before creating its UI or workers."""
+    if sys.platform != "win32" or is_admin():
+        return True
+
+    try:
+        arguments = list(sys.argv[1:])
+        if not getattr(sys, "frozen", False):
+            arguments.insert(0, os.path.abspath(__file__))
+        parameters = subprocess.list2cmdline(arguments)
+
+        shell32 = ctypes.windll.shell32
+        shell32.ShellExecuteW.restype = ctypes.c_void_p
+        shell32.ShellExecuteW.argtypes = [
+            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+            ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int,
+        ]
+        launched = shell32.ShellExecuteW(
+            None, "runas", sys.executable, parameters, BASE_DIR, 1
+        )
+        if launched and int(launched) > 32:
+            logging.info("Requested administrator startup; elevated process was launched")
+            return False
+
+        logging.warning("Administrator startup was cancelled or rejected")
+        try:
+            ctypes.windll.user32.MessageBoxW(
+                None,
+                "برای اجرای NEXORA PRO باید دسترسی مدیر ویندوز را تأیید کنید.",
+                "NEXORA PRO",
+                0x30,
+            )
+        except Exception:
+            pass
+        return False
+    except Exception:
+        logging.exception("Could not relaunch NEXORA PRO with administrator privileges")
+        return False
+
+
 def run_hidden(cmd, timeout=12):
     """Run a hidden Windows command with a bounded wait so the UI cannot hang indefinitely."""
     return subprocess.run(
@@ -529,7 +569,7 @@ def _execute_dns_action(request: dict) -> dict:
         elif action == "reset":
             first = run_hidden(
                 ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "dhcp"],
-                timeout=12,
+                timeout=7,
             )
             if first.returncode != 0:
                 return {"ok": False, "msg": "بازنشانی DNS انجام نشد؛ کارت شبکه را بررسی کنید"}
@@ -538,7 +578,7 @@ def _execute_dns_action(request: dict) -> dict:
             return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
 
         try:
-            flush = run_hidden(["ipconfig", "/flushdns"], timeout=12)
+            flush = run_hidden(["ipconfig", "/flushdns"], timeout=5)
             if flush.returncode != 0:
                 logging.warning("DNS was changed but the local DNS cache could not be flushed")
         except Exception:
@@ -1273,6 +1313,21 @@ HTML_UI = r"""<!DOCTYPE html>
   .nav:hover .nav-icon-about svg {
     animation: none !important;
   }
+  @keyframes nexoraOnlinePulse {
+    0%, 100% { opacity:1; transform:scale(1); box-shadow:0 0 0 0 rgba(52,211,153,.42),0 0 10px rgba(52,211,153,.95); }
+    50% { opacity:.62; transform:scale(1.18); box-shadow:0 0 0 5px rgba(52,211,153,0),0 0 15px rgba(52,211,153,.78); }
+  }
+  #connBadge[data-state="online"] .conn-dot {
+    background:#34d399 !important;
+    box-shadow:0 0 10px rgba(52,211,153,.95);
+    animation:nexoraOnlinePulse 1.35s ease-in-out infinite !important;
+  }
+  #connBadge[data-state="local"] .conn-dot { background:#f59e0b; box-shadow:0 0 9px rgba(245,158,11,.8); animation:none !important; }
+  #connBadge[data-state="offline"] .conn-dot { background:#f87171; box-shadow:0 0 9px rgba(248,113,113,.8); animation:none !important; }
+  #connBadge[data-state="checking"] .conn-dot { background:#94a3b8; box-shadow:0 0 8px rgba(148,163,184,.65); animation:none !important; }
+  @media(prefers-reduced-motion:reduce) {
+    #connBadge[data-state="online"] .conn-dot { animation:none !important; }
+  }
   .nav:hover, .nav:hover .nav-icon, .nav:hover > span:last-child,
   .nav:hover .nav-icon svg {
     transform: none !important;
@@ -1409,8 +1464,8 @@ HTML_UI = r"""<!DOCTYPE html>
                     </linearGradient>
                   </defs>
                   <path class="connection-chart-grid" d="M12 30H788M12 75H788M12 120H788"/>
-                  <polygon id="connectionChartArea" points="" fill="url(#connectionAreaGradient)"/>
-                  <polyline id="connectionChartLine" points="" fill="none" stroke="url(#connectionLineGradient)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path id="connectionChartArea" d="" fill="url(#connectionAreaGradient)"/>
+                  <path id="connectionChartLine" d="" fill="none" stroke="url(#connectionLineGradient)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
                   <circle id="connectionChartLast" cx="12" cy="75" r="5" fill="#e7c45e" stroke="#101720" stroke-width="3"/>
                 </svg>
                 <div id="connectionChartEmpty" class="connection-chart-empty">پس از اولین سنجش، نمودار در این قسمت نمایش داده می‌شود</div>
@@ -1434,7 +1489,7 @@ HTML_UI = r"""<!DOCTYPE html>
           </div>
 
           <button id="scanGameBtn" class="btn btn-gold" onclick="scanGame()">اسکن هوشمند DNS</button>
-          <button class="btn" onclick="resetDns()">بازنشانی تنظیمات DNS</button>
+          <button id="resetDnsBtn" class="btn" onclick="resetDns()">بازنشانی تنظیمات DNS</button>
         </div>
 
         <div id="gameScanBar" class="scan-bar">
@@ -1521,7 +1576,7 @@ HTML_UI = r"""<!DOCTYPE html>
                 <span class="settings-panel-mark">TOOLS</span>
               </div>
               <div class="quick-tools-grid">
-                <button class="quick-tool" onclick="flushDnsCache()">
+                <button id="flushDnsCacheBtn" class="quick-tool" onclick="flushDnsCache()">
                   <span class="quick-tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M6 7l1 13h10l1-13M9 7V4h6v3M9 11v5M15 11v5"/></svg></span>
                   <strong>پاک‌سازی کش DNS</strong>
                   <small>حذف رکوردهای ذخیره‌شده DNS در ویندوز</small>
@@ -1943,49 +1998,144 @@ HTML_UI = r"""<!DOCTYPE html>
   }
 
   async function resetDns() {
+    const button = document.getElementById("resetDnsBtn");
+    if (button && button.disabled) return;
+    if (button) { button.disabled = true; button.textContent = "در حال بازنشانی…"; }
+    notify("در حال بازنشانی تنظیمات DNS…");
     try {
       let result = await window.pywebview.api.reset_dns();
       if (result.pending) {
         notify(result.msg || "در انتظار تأیید ویندوز…");
         result = await waitForPrivilegedDnsResult(result.request_id);
       }
-      if (result.ok) document.getElementById("kpiActive").textContent = "DHCP";
+      if (result.ok) {
+        document.getElementById("kpiActive").textContent = "DHCP";
+        window.pywebview.api.refresh_connection_status();
+      }
       notify(result.msg, !result.ok);
     } catch (error) {
-      notify("بازنشانی DNS انجام نشد؛ درخواست دسترسی مدیر را بررسی کنید", true);
+      notify("بازنشانی DNS انجام نشد؛ دسترسی مدیر ویندوز را بررسی کنید", true);
+    } finally {
+      if (button) { button.disabled = false; button.textContent = "بازنشانی تنظیمات DNS"; }
     }
   }
 
-  function renderConnectionChart(history) {
+  let connectionChartAnimationFrame = 0;
+  let connectionChartCurrentPoints = [];
+  let connectionChartRenderSignature = "";
+
+  function connectionChartPath(points) {
+    if (!points.length) return "";
+    const number = value => Number(value.toFixed(2));
+    let path = "M " + number(points[0].x) + " " + number(points[0].y);
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const previous = points[Math.max(0, index - 1)];
+      const current = points[index];
+      const next = points[index + 1];
+      const afterNext = points[Math.min(points.length - 1, index + 2)];
+      const control1X = current.x + (next.x - previous.x) / 6;
+      const control1Y = current.y + (next.y - previous.y) / 6;
+      const control2X = next.x - (afterNext.x - current.x) / 6;
+      const control2Y = next.y - (afterNext.y - current.y) / 6;
+      path += " C " + number(control1X) + " " + number(control1Y) +
+        ", " + number(control2X) + " " + number(control2Y) +
+        ", " + number(next.x) + " " + number(next.y);
+    }
+    return path;
+  }
+
+  function drawConnectionChart(points) {
+    if (!points.length) return;
     const line = document.getElementById("connectionChartLine");
     const area = document.getElementById("connectionChartArea");
     const last = document.getElementById("connectionChartLast");
+    const firstPoint = points[0];
+    const lastPoint = points[points.length - 1];
+    const path = connectionChartPath(points);
+    line.setAttribute("d", path);
+    area.setAttribute("d", path + " L " + lastPoint.x.toFixed(2) + " 145 L " +
+      firstPoint.x.toFixed(2) + " 145 Z");
+    last.setAttribute("cx", lastPoint.x.toFixed(2));
+    last.setAttribute("cy", lastPoint.y.toFixed(2));
+    last.style.display = "block";
+  }
+
+  function resampleConnectionPoints(points, count) {
+    if (!points.length) return [];
+    if (points.length === 1) return Array.from({length:count}, () => ({x:points[0].x,y:points[0].y}));
+    return Array.from({length:count}, (_, index) => {
+      const position = index * (points.length - 1) / Math.max(1, count - 1);
+      const left = Math.floor(position);
+      const right = Math.min(points.length - 1, left + 1);
+      const amount = position - left;
+      return {
+        x: points[left].x + (points[right].x - points[left].x) * amount,
+        y: points[left].y + (points[right].y - points[left].y) * amount
+      };
+    });
+  }
+
+  function animateConnectionChart(targetPoints) {
+    if (connectionChartAnimationFrame) cancelAnimationFrame(connectionChartAnimationFrame);
+    if (!connectionChartCurrentPoints.length || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      connectionChartCurrentPoints = targetPoints.map(point => ({x:point.x,y:point.y}));
+      drawConnectionChart(connectionChartCurrentPoints);
+      connectionChartAnimationFrame = 0;
+      return;
+    }
+
+    const startPoints = resampleConnectionPoints(connectionChartCurrentPoints, targetPoints.length);
+    const startedAt = performance.now();
+    const duration = 720;
+    const drawFrame = now => {
+      const progress = Math.min(1, (now - startedAt) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      connectionChartCurrentPoints = targetPoints.map((point, index) => ({
+        x: startPoints[index].x + (point.x - startPoints[index].x) * eased,
+        y: startPoints[index].y + (point.y - startPoints[index].y) * eased
+      }));
+      drawConnectionChart(connectionChartCurrentPoints);
+      if (progress < 1) {
+        connectionChartAnimationFrame = requestAnimationFrame(drawFrame);
+      } else {
+        connectionChartAnimationFrame = 0;
+        connectionChartCurrentPoints = targetPoints.map(point => ({x:point.x,y:point.y}));
+      }
+    };
+    connectionChartAnimationFrame = requestAnimationFrame(drawFrame);
+  }
+
+  function renderConnectionChart(history) {
     const empty = document.getElementById("connectionChartEmpty");
     const samples = (Array.isArray(history) ? history : [])
       .filter(point => point && point.latency_ms !== null && point.latency_ms !== undefined &&
         Number.isFinite(Number(point.latency_ms)))
       .slice(-24);
     if (!samples.length) {
-      line.setAttribute("points", "");
-      area.setAttribute("points", "");
-      last.style.display = "none";
+      if (connectionChartAnimationFrame) cancelAnimationFrame(connectionChartAnimationFrame);
+      connectionChartAnimationFrame = 0;
+      connectionChartCurrentPoints = [];
+      connectionChartRenderSignature = "";
+      document.getElementById("connectionChartLine").setAttribute("d", "");
+      document.getElementById("connectionChartArea").setAttribute("d", "");
+      document.getElementById("connectionChartLast").style.display = "none";
       empty.classList.remove("hidden");
       return;
     }
+
+    const signature = samples.map(point =>
+      String(point.timestamp || "") + ":" + String(point.latency_ms)
+    ).join("|");
+    if (signature === connectionChartRenderSignature) return;
+
     const maxLatency = Math.max(50, ...samples.map(point => Number(point.latency_ms)));
-    const points = samples.map((point, index) => {
-      const x = 12 + (index * 776 / Math.max(1, samples.length - 1));
-      const y = 128 - (Math.min(maxLatency, Number(point.latency_ms)) / maxLatency) * 96;
-      return { x, y };
-    });
-    const coordinates = points.map(point => point.x.toFixed(1) + "," + point.y.toFixed(1)).join(" ");
-    line.setAttribute("points", coordinates);
-    area.setAttribute("points", points[0].x.toFixed(1) + ",145 " + coordinates + " " +
-      points[points.length - 1].x.toFixed(1) + ",145");
-    last.setAttribute("cx", points[points.length - 1].x.toFixed(1));
-    last.setAttribute("cy", points[points.length - 1].y.toFixed(1));
-    last.style.display = "block";
+    const targetPoints = samples.map((point, index) => ({
+      x: 12 + (index * 776 / Math.max(1, samples.length - 1)),
+      y: 128 - (Math.min(maxLatency, Number(point.latency_ms)) / maxLatency) * 96
+    }));
+    connectionChartRenderSignature = signature;
     empty.classList.add("hidden");
+    animateConnectionChart(targetPoints);
   }
 
   async function refreshConnectionMonitorUI() {
@@ -2043,7 +2193,7 @@ HTML_UI = r"""<!DOCTYPE html>
 
   function startConnectionMonitorUI() {
     refreshConnectionMonitorUI();
-    if (!connectionPollTimer) connectionPollTimer = setInterval(refreshConnectionMonitorUI, 6000);
+    if (!connectionPollTimer) connectionPollTimer = setInterval(refreshConnectionMonitorUI, 1800);
   }
 
   async function requestConnectionRefresh() {
@@ -2090,11 +2240,17 @@ HTML_UI = r"""<!DOCTYPE html>
   }
 
   async function flushDnsCache() {
+    const button = document.getElementById("flushDnsCacheBtn");
+    if (button && button.disabled) return;
+    if (button) { button.disabled = true; button.classList.add("busy"); }
+    notify("در حال پاک‌سازی کش DNS ویندوز…");
     try {
       const result = await window.pywebview.api.flush_dns_cache();
       notify(result.msg, !result.ok);
     } catch (e) {
-      notify("پاک‌سازی کش DNS انجام نشد", true);
+      notify("پاک‌سازی کش DNS انجام نشد؛ دسترسی مدیر ویندوز را بررسی کنید", true);
+    } finally {
+      if (button) { button.disabled = false; button.classList.remove("busy"); }
     }
   }
 
@@ -2448,7 +2604,7 @@ class Api:
                     "latency_ms": latency, "probe_host": probe_host, "probe_method": probe_method,
                     "updated_at": timestamp, "history": history,
                 }
-            self._connection_stop.wait(6.0)
+            self._connection_stop.wait(4.0)
 
     def capture_native_window_handle(self, title="Nexora Pro"):
         """Cache the native top-level HWND so tray commands can close it on the UI thread."""
@@ -2655,14 +2811,18 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             return {"ok": False, "msg": f"خواندن اطلاعات شبکه ناموفق بود ({type(exc).__name__})"}
 
     def flush_dns_cache(self):
-        """Flush the local Windows DNS resolver cache."""
+        """Flush the local Windows DNS resolver cache from the already-elevated app."""
         if sys.platform != "win32":
             return {"ok": False, "msg": "این ابزار فقط در ویندوز در دسترس است"}
+        if not is_admin():
+            return {"ok": False, "msg": "برای پاک‌سازی کش DNS، دسترسی مدیر ویندوز لازم است"}
         try:
-            result = run_hidden(["ipconfig", "/flushdns"])
+            result = run_hidden(["ipconfig", "/flushdns"], timeout=5)
             if result.returncode == 0:
                 return {"ok": True, "msg": "کش DNS ویندوز با موفقیت پاک‌سازی شد"}
-            return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ دسترسی ویندوز را بررسی کنید"}
+            detail = (result.stderr or result.stdout or "").strip()
+            logging.warning("DNS cache flush returned %s: %s", result.returncode, detail)
+            return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ سرویس DNS Client ویندوز را بررسی کنید"}
         except Exception as exc:
             logging.exception("DNS cache flush failed")
             return {"ok": False, "msg": f"پاک‌سازی کش DNS انجام نشد ({type(exc).__name__})"}
@@ -3124,7 +3284,7 @@ try {{
         return result
 
     def connect_dns(self, name, primary, secondary):
-        if not self._adapter_ready.wait(timeout=8):
+        if not self._adapter_ready.wait(timeout=2.5):
             return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ لحظه‌ای بعد دوباره تلاش کنید"}
         try:
             primary_ip = ipaddress.ip_address(str(primary).strip())
@@ -3145,7 +3305,7 @@ try {{
         return result
 
     def reset_dns(self):
-        if not self._adapter_ready.wait(timeout=8):
+        if not self._adapter_ready.wait(timeout=2.5):
             return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ لحظه‌ای بعد دوباره تلاش کنید"}
         request = {"action": "reset", "adapter": self.adapter}
         if not is_admin():
@@ -3287,6 +3447,9 @@ def start_system_tray(api):
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--apply-dns-request":
         raise SystemExit(apply_privileged_dns_request(sys.argv[2]))
+
+    if not ensure_admin_startup():
+        return
 
     title = "Nexora Pro"
     if not acquire_single_instance(title):
