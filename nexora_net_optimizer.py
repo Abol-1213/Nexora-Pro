@@ -58,7 +58,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -1843,20 +1843,50 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             logging.exception("Network diagnostics failed")
             return {"ok": False, "msg": f"عیب‌یابی شبکه ناموفق بود ({type(exc).__name__})"}
 
-    def _latest_release_from_api(self):
+    def _fetch_update_response(self, url, headers=None, timeout=18, max_bytes=1024 * 1024):
+        """Fetch update metadata with bounded retries and useful transport diagnostics."""
         request = urllib.request.Request(
+            url,
+            headers=headers or {"User-Agent": "NexoraPro-Updater/1.2.3", "Cache-Control": "no-cache"},
+        )
+        last_error = None
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(request, timeout=timeout) as response:
+                    final_url = response.geturl()
+                    payload = response.read(max_bytes + 1)
+                if len(payload) > max_bytes:
+                    raise ValueError("پاسخ سرویس به‌روزرسانی بیش از حد بزرگ است")
+                return final_url, payload
+            except urllib.error.HTTPError as exc:
+                last_error = exc
+                if attempt == 0 and exc.code in (408, 425, 429, 500, 502, 503, 504):
+                    logging.warning("Transient update HTTP error %s for %s; retrying", exc.code, url)
+                    time.sleep(0.7)
+                    continue
+                raise
+            except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError) as exc:
+                last_error = exc
+                if attempt == 0:
+                    logging.warning("Update request failed for %s; retrying: %s", url, exc)
+                    time.sleep(0.7)
+                    continue
+                raise
+        raise RuntimeError(f"ارتباط با سرویس به‌روزرسانی برقرار نشد: {last_error}") from last_error
+
+    def _latest_release_from_api(self):
+        _, payload = self._fetch_update_response(
             GITHUB_RELEASES_API,
             headers={
                 "Accept": "application/vnd.github+json",
-                "User-Agent": "NexoraPro-Updater/1.2",
+                "User-Agent": "NexoraPro-Updater/1.2.3",
                 "X-GitHub-Api-Version": "2022-11-28",
+                "Cache-Control": "no-cache",
             },
+            timeout=18,
+            max_bytes=1024 * 1024,
         )
-        with urllib.request.urlopen(request, timeout=6) as response:
-            payload = response.read(1024 * 1024 + 1)
-        if len(payload) > 1024 * 1024:
-            raise ValueError("پاسخ سرویس انتشار بیش از حد بزرگ است")
-        release = json.loads(payload.decode("utf-8"))
+        release = json.loads(payload.decode("utf-8-sig"))
         if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
             raise ValueError("نسخه پایدار معتبری در مخزن پیدا نشد")
         return release
@@ -1864,13 +1894,16 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
     def _latest_release_from_web(self):
         """Fallback to GitHub's public latest-release redirect when the REST API is unavailable."""
         latest_url = f"https://github.com/{GITHUB_REPO}/releases/latest"
-        request = urllib.request.Request(
+        final_url, payload = self._fetch_update_response(
             latest_url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; NexoraPro-Updater/1.2)"},
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
+                "Cache-Control": "no-cache",
+            },
+            timeout=18,
+            max_bytes=512 * 1024,
         )
-        with urllib.request.urlopen(request, timeout=6) as response:
-            final_url = response.geturl()
-            page = response.read(256 * 1024).decode("utf-8", errors="replace")
+        page = payload.decode("utf-8", errors="replace")
 
         match = re.search(r"/releases/tag/([A-Za-z0-9._-]+)", final_url)
         if not match:
@@ -1883,8 +1916,6 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             raise ValueError("برچسب نسخه دریافتی معتبر نیست")
 
         base = f"https://github.com/{GITHUB_REPO}/releases/download/{urllib.parse.quote(tag, safe='')}"
-        # Asset sizes are read from the download response later. Avoid extra HEAD
-        # requests because some networks/CDNs reject them although GET works.
         assets = [
             {"name": name, "browser_download_url": f"{base}/{name}", "size": 0}
             for name in ("NexoraPro.exe", "NexoraPro.exe.sha256")
@@ -1898,18 +1929,80 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             "assets": assets,
         }
 
+    def _latest_release_from_version_mirror(self):
+        """Last-resort version lookup through raw GitHub/CDN, validating the release checksum."""
+        cache_buster = int(time.time() // 60)
+        current = APP_VERSION.lstrip("vV")
+        mirrors = (
+            f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/VERSION?t={cache_buster}",
+            f"https://cdn.jsdelivr.net/gh/{GITHUB_REPO}@main/VERSION?t={cache_buster}",
+        )
+        errors = []
+        for mirror_url in mirrors:
+            try:
+                _, version_bytes = self._fetch_update_response(
+                    mirror_url,
+                    headers={"User-Agent": "NexoraPro-Updater/1.2.3", "Cache-Control": "no-cache"},
+                    timeout=16,
+                    max_bytes=128,
+                )
+                version = version_bytes.decode("utf-8-sig").strip().lstrip("vV")
+                if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version):
+                    raise ValueError("فایل نسخه در مسیر جایگزین معتبر نیست")
+                tag = "v" + version
+                base = f"https://github.com/{GITHUB_REPO}/releases/download/{urllib.parse.quote(tag, safe='')}"
+                sha_url = f"{base}/NexoraPro.exe.sha256"
+                _, sha_bytes = self._fetch_update_response(
+                    sha_url,
+                    headers={"User-Agent": "NexoraPro-Updater/1.2.3", "Cache-Control": "no-cache"},
+                    timeout=18,
+                    max_bytes=4096,
+                )
+                sha_text = sha_bytes.decode("utf-8-sig", errors="replace")
+                digest_match = re.search(r"(?i)([a-f0-9]{64})", sha_text)
+                if not digest_match:
+                    raise ValueError("فایل SHA-256 نسخه منتشرشده معتبر نیست")
+                return {
+                    "tag_name": tag,
+                    "draft": False,
+                    "prerelease": False,
+                    "html_url": f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
+                    "body": "",
+                    "assets": [
+                        {
+                            "name": "NexoraPro.exe",
+                            "browser_download_url": f"{base}/NexoraPro.exe",
+                            "size": 0,
+                            "digest": "sha256:" + digest_match.group(1).lower(),
+                        },
+                        {
+                            "name": "NexoraPro.exe.sha256",
+                            "browser_download_url": sha_url,
+                            "size": len(sha_bytes),
+                        },
+                    ],
+                }
+            except Exception as exc:
+                errors.append(f"{urllib.parse.urlparse(mirror_url).netloc}: {type(exc).__name__} {str(exc)[:100]}")
+                logging.warning("Version mirror failed (%s): %s", mirror_url, exc)
+
+        raise RuntimeError("مسیر جایگزین نسخه هم پاسخ نداد: " + " | ".join(errors))
+
     def _latest_release(self):
-        try:
-            return self._latest_release_from_api()
-        except Exception as api_error:
-            logging.warning("GitHub releases API failed; trying public release page: %s", api_error)
-        try:
-            return self._latest_release_from_web()
-        except Exception as web_error:
-            logging.exception("Both GitHub release metadata endpoints failed")
-            raise RuntimeError(
-                f"دسترسی به سرویس انتشار گیت‌هاب برقرار نشد ({type(web_error).__name__})"
-            ) from web_error
+        sources = (
+            ("GitHub API", self._latest_release_from_api),
+            ("صفحه انتشار GitHub", self._latest_release_from_web),
+            ("مسیر جایگزین نسخه", self._latest_release_from_version_mirror),
+        )
+        errors = []
+        for source_name, source in sources:
+            try:
+                return source()
+            except Exception as exc:
+                detail = str(exc).strip().replace("\n", " ")[:120]
+                errors.append(f"{source_name}: {type(exc).__name__}" + (f" ({detail})" if detail else ""))
+                logging.warning("Update metadata source failed (%s): %s", source_name, exc)
+        raise RuntimeError("دسترسی به سرویس انتشار ممکن نشد؛ " + "؛ ".join(errors))
 
     def check_for_updates(self):
         try:

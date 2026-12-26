@@ -30,11 +30,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.3",
+            "tag_name": "v1.2.4",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.3",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.4",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -42,7 +42,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.2.3")
+        self.assertEqual(result["latest_version"], "1.2.4")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -335,8 +335,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.2', html)
-        self.assertIn('id="aboutVersion">1.2.2', html)
+        self.assertIn('id="currentVersion">1.2.3', html)
+        self.assertIn('id="aboutVersion">1.2.3', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
@@ -454,6 +454,43 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("RuntimeError", result["msg"])
 
+
+    def test_update_http_helper_retries_temporary_failures(self):
+        api = object.__new__(app.Api)
+
+        class FakeResponse:
+            headers = {}
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def geturl(self):
+                return "https://api.github.com/test"
+            def read(self, size=-1):
+                return b'{"ok": true}'
+
+        with patch.object(app.urllib.request, "urlopen",
+                          side_effect=[app.urllib.error.URLError("temporary"), FakeResponse()]) as request, \
+             patch.object(app.time, "sleep"):
+            final_url, payload = api._fetch_update_response("https://api.github.com/test", timeout=18)
+        self.assertEqual(final_url, "https://api.github.com/test")
+        self.assertEqual(payload, b'{"ok": true}')
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args.kwargs["timeout"], 18)
+
+    def test_version_mirror_requires_a_valid_published_sha256(self):
+        api = object.__new__(app.Api)
+        digest = "a" * 64
+        with patch.object(app, "APP_VERSION", "1.2.3"), \
+             patch.object(app.Api, "_fetch_update_response",
+                          side_effect=[
+                              ("https://raw.githubusercontent.com/repo/VERSION", b"1.2.4\n"),
+                              ("https://github.com/release.sha256", f"{digest}  NexoraPro.exe".encode()),
+                          ]) as fetch:
+            release = api._latest_release_from_version_mirror()
+        self.assertEqual(release["tag_name"], "v1.2.4")
+        self.assertEqual(release["assets"][0]["digest"], "sha256:" + digest)
+        self.assertEqual(fetch.call_count, 2)
 
     def test_release_page_fallback_extracts_semver_tag_and_builds_asset_urls(self):
         api = object.__new__(app.Api)
