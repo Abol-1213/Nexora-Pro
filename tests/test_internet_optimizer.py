@@ -345,6 +345,8 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
         response = bytearray(12)
         response[0:2] = b"\x12\x34"
         response[2:4] = bytes((0x81, 0x80))
+        response[4:6] = bytes((0, 1))
+        response[6:8] = bytes((0, 1))
         client.recv.return_value = bytes(response)
         with patch.object(optimizer_module.socket, "socket", return_value=client):
             with patch.object(optimizer_module.secrets, "token_bytes", return_value=b"\x12\x34"):
@@ -354,6 +356,22 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
         self.assertEqual(result["latency_ms"], 15.0)
         client.connect.assert_called_once_with(("1.1.1.1", 53))
         client.send.assert_called_once()
+
+    def test_dns_probe_rejects_success_flags_without_an_answer(self):
+        client = Mock()
+        client.__enter__ = Mock(return_value=client)
+        client.__exit__ = Mock(return_value=False)
+        response = bytearray(12)
+        response[0:2] = b"\x12\x34"
+        response[2:4] = bytes((0x81, 0x80))
+        response[4:6] = bytes((0, 1))
+        response[6:8] = bytes((0, 0))
+        client.recv.return_value = bytes(response)
+        with patch.object(optimizer_module.socket, "socket", return_value=client):
+            with patch.object(optimizer_module.secrets, "token_bytes", return_value=b"\x12\x34"):
+                with patch.object(optimizer_module.time, "perf_counter", side_effect=[1.0, 1.015]):
+                    result = InternetOptimizer()._probe_dns_once("1.1.1.1")
+        self.assertFalse(result["ok"])
 
     def test_adapter_statistics_reject_control_characters_before_powershell(self):
         commands = []
