@@ -651,10 +651,11 @@ def _create_dns_named_pipe(parent_pid: int, allowed_user_sid: str):
         ctypes.byref(attributes),
     )
     if pipe in (None, ctypes.c_void_p(-1).value):
+        error = kernel32.GetLastError()
         local_free = kernel32.LocalFree
         local_free.argtypes = [ctypes.c_void_p]
         local_free(descriptor)
-        raise ctypes.WinError(kernel32.GetLastError())
+        raise ctypes.WinError(error)
     return pipe, descriptor
 
 
