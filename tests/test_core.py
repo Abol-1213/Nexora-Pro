@@ -1,5 +1,7 @@
 import importlib.util
 import inspect
+import ctypes
+import json
 import os
 import sys
 import tempfile
@@ -236,7 +238,7 @@ class CoreTests(unittest.TestCase):
             return True
         fake_kernel.CallNamedPipeW = fake_call
         with patch.object(app.sys, "platform", "win32"):
-            with patch.object(app.ctypes, "windll", SimpleNamespace(kernel32=fake_kernel), create=True):
+            with patch.object(app.ctypes, "windll", types.SimpleNamespace(kernel32=fake_kernel), create=True):
                 with patch.object(app.os, "getpid", return_value=777):
                     result = app._dns_pipe_exchange({"action": "flush"}, timeout_ms=9000)
         self.assertEqual(result, response)
