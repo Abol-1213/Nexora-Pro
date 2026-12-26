@@ -2954,7 +2954,7 @@ class Api:
                     "latency_ms": latency, "probe_host": probe_host, "probe_method": probe_method,
                     "updated_at": timestamp, "history": history,
                 }
-            self._connection_stop.wait(4.0)
+            self._connection_stop.wait(3.0)
 
     def capture_native_window_handle(self, title="Nexora Pro"):
         """Cache the native top-level HWND so tray commands can close it on the UI thread."""
