@@ -163,6 +163,27 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
         self.assertIn("internet_probe_unavailable", ids)
         self.assertNotEqual(result["quality"], "good")
 
+    def test_failed_ping_command_is_not_counted_as_gateway_packet_loss(self):
+        ping_map = {
+            "192.168.1.1": metric("192.168.1.1", avg=None, loss=100, jitter=None, status="error"),
+            "1.1.1.1": metric("1.1.1.1", avg=None, loss=100, jitter=None, status="error"),
+            "8.8.8.8": metric("8.8.8.8", avg=None, loss=100, jitter=None, status="error"),
+            "9.9.9.9": metric("9.9.9.9", avg=None, loss=100, jitter=None, status="error"),
+        }
+        tcp = {
+            "1.1.1.1": {"host": "1.1.1.1", "port": 443, "reachable": False, "latency_ms": None},
+            "8.8.8.8": {"host": "8.8.8.8", "port": 443, "reachable": False, "latency_ms": None},
+        }
+        optimizer = self._build_optimizer(ping_map=ping_map, tcp_map=tcp)
+        result = optimizer.diagnose({
+            "ok": True, "adapter": "Ethernet", "gateway": "192.168.1.1",
+            "dns": "192.168.1.1", "status": "Up",
+        })
+        ids = {item["id"] for item in result["findings"]}
+        self.assertIn("internet_probe_unavailable", ids)
+        self.assertNotIn("local_link_quality", ids)
+        self.assertEqual(result["gateway"]["status"], "error")
+
     def test_gateway_parser_accepts_windows_multiple_gateway_values(self):
         self.assertEqual(
             InternetOptimizer._valid_ipv4("fe80::1, 192.168.1.1, 192.168.1.2"),
