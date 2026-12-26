@@ -3246,6 +3246,10 @@ HTML_UI = r"""<!DOCTYPE html>
   let internetOptimizerPollBusy = false;
   let internetOptimizerRenderedAt = null;
 
+  function optimizerCleanText(value) {
+    return String(value === null || value === undefined ? "" : value).trim().replace(/[.。]+$/u, "");
+  }
+
   function optimizerText(value, suffix = "") {
     if (value === null || value === undefined || value === "") return "—";
     const number = Number(value);
@@ -3254,7 +3258,7 @@ HTML_UI = r"""<!DOCTYPE html>
 
   function optimizerSetText(id, value) {
     const node = document.getElementById(id);
-    if (node) node.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+    if (node) node.textContent = value === null || value === undefined || value === "" ? "—" : optimizerCleanText(value);
   }
 
   function optimizerAppendStat(parent, value, label) {
@@ -3263,9 +3267,63 @@ HTML_UI = r"""<!DOCTYPE html>
     const strong = document.createElement("strong");
     strong.textContent = value;
     const small = document.createElement("small");
-    small.textContent = label;
+    small.textContent = optimizerCleanText(label);
     item.append(strong, small);
     parent.appendChild(item);
+  }
+
+  function optimizerMetricDisplay(value, suffix = "") {
+    if (value === null || value === undefined || value === "") return "—";
+    const n = Number(value);
+    return Number.isFinite(n) ? (suffix === "" ? String(Math.round(n)) : n.toFixed(1) + suffix) : "—";
+  }
+
+  function renderOptimizerBeforeAfter(report) {
+    const panel = document.getElementById("internetOptimizerBeforeAfter");
+    const grid = document.getElementById("internetOptimizerDeltaGrid");
+    if (!panel || !grid) return;
+    grid.replaceChildren();
+    const before = report.before_metrics || {};
+    const after = report.after_metrics || {};
+    if (!report.verification_completed || !report.after_metrics) {
+      panel.classList.remove("active");
+      return;
+    }
+    const items = [
+      ["سلامت اتصال", before.score, after.score, ""],
+      ["پینگ اینترنت", before.internet_ms, after.internet_ms, " ms"],
+      ["Packet Loss", before.packet_loss_pct, after.packet_loss_pct, "%"],
+      ["پاسخ DNS", before.dns_ms, after.dns_ms, " ms"]
+    ];
+    items.forEach(([label, oldValue, newValue, suffix]) => {
+      const tile = document.createElement("div");
+      tile.className = "optimizer-delta-item";
+      const caption = document.createElement("span");
+      caption.textContent = label;
+      const values = document.createElement("strong");
+      values.textContent = optimizerMetricDisplay(oldValue, suffix) + "  ←  " + optimizerMetricDisplay(newValue, suffix);
+      tile.append(caption, values);
+      grid.appendChild(tile);
+    });
+    panel.classList.add("active");
+  }
+
+  async function restoreAutomaticDns() {
+    const button = document.getElementById("restoreOptimizerDnsBtn");
+    if (button) button.disabled = true;
+    try {
+      const result = await window.pywebview.api.restore_optimizer_dns();
+      if (!result || !result.ok) {
+        notify(optimizerCleanText((result && result.msg) || "بازگردانی DNS انجام نشد"), true);
+        return;
+      }
+      notify("تنظیم DNS قبلی بازگردانی شد");
+      await startInternetOptimization();
+    } catch (error) {
+      notify("بازگردانی DNS قبلی ناموفق بود", true);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   function renderInternetOptimizerReport(report) {
@@ -3273,11 +3331,11 @@ HTML_UI = r"""<!DOCTYPE html>
     const score = Math.max(0, Math.min(100, Number(report.score || 0)));
     document.getElementById("internetOptimizerScore").textContent = String(score);
     document.getElementById("internetOptimizerScoreRing").style.setProperty("--score", score + "%");
-    optimizerSetText("internetOptimizerSummary", report.summary || "تحلیل شبکه تکمیل شد");
+    optimizerSetText("internetOptimizerSummary", report.summary || "بهینه‌سازی و سنجش مجدد تکمیل شد");
     optimizerSetText("internetOptimizerSummaryDetail",
-      report.findings && report.findings.length
-        ? report.findings.map(item => item.title).join(" · ")
-        : "وضعیت اتصال قابل قبول است");
+      report.optimization_summary || (report.findings && report.findings.length
+        ? report.findings.map(item => optimizerCleanText(item.title)).join(" · ")
+        : "وضعیت اتصال پس از اجرای تنظیمات دوباره اندازه‌گیری شد"));
     const qualityLabels = {
       good: ["پایدار", "good"],
       degraded: ["نیازمند بررسی", "warning"],
@@ -3319,10 +3377,11 @@ HTML_UI = r"""<!DOCTYPE html>
     optimizerSetText("internetOptimizerAdapterErrors",
       errorCount === null ? "پشتیبانی نشد" : errorCount + " / " + discardCount);
     const tcpChecks = Array.isArray(report.tcp_checks) ? report.tcp_checks : [];
+    const tcpAttempts = tcpChecks.reduce((sum, item) => sum + Number(item.attempts || 0), 0);
+    const tcpFailures = tcpChecks.reduce((sum, item) => sum + Number(item.failures || 0), 0);
     optimizerSetText("internetOptimizerTcpReachability",
-      tcpChecks.length
-        ? tcpChecks.filter(item => item.reachable).length + " از " + tcpChecks.length + " مقصد"
-        : "در این اسکن لازم نبود");
+      tcpAttempts ? (tcpAttempts - tcpFailures) + " از " + tcpAttempts + " تلاش" :
+        (tcpChecks.length ? tcpChecks.filter(item => item.reachable).length + " از " + tcpChecks.length + " مقصد" : "سنجش نشد"));
 
     const routeList = document.getElementById("internetOptimizerRouteList");
     routeList.replaceChildren();
@@ -3330,7 +3389,10 @@ HTML_UI = r"""<!DOCTYPE html>
     if (report.gateway_ip) routes.push({name:"Gateway", ip:report.gateway_ip, metric:gateway});
     (report.internet || []).forEach(row => routes.push({name:row.name,ip:row.target,metric:row}));
     if (!routes.length) {
-      routeList.innerHTML = '<div class="optimizer-empty">مقصد قابل اندازه‌گیری دریافت نشد.</div>';
+      const empty = document.createElement("div");
+      empty.className = "optimizer-empty";
+      empty.textContent = "مقصد قابل اندازه‌گیری دریافت نشد";
+      routeList.appendChild(empty);
     } else {
       routes.forEach(route => {
         const metric = route.metric || {};
@@ -3365,56 +3427,65 @@ HTML_UI = r"""<!DOCTYPE html>
       const copy = document.createElement("div");
       copy.className = "optimizer-finding-copy";
       const title = document.createElement("strong");
-      title.textContent = item.title || "یافتهٔ شبکه";
+      title.textContent = optimizerCleanText(item.title || "یافتهٔ شبکه");
       const detail = document.createElement("p");
-      detail.textContent = item.detail || "";
+      detail.textContent = optimizerCleanText(item.detail || "");
       copy.append(title, detail);
       row.append(bar, copy);
       findings.appendChild(row);
     });
     if (!report.findings || !report.findings.length) {
-      findings.innerHTML = '<div class="optimizer-empty">موردی برای نمایش وجود ندارد.</div>';
-    }
-
-    const recommendation = document.getElementById("internetOptimizerRecommendation");
-    recommendation.replaceChildren();
-    const dns = report.dns_recommendation;
-    if (dns) {
-      const card = document.createElement("div");
-      card.className = "optimizer-recommendation";
-      const title = document.createElement("strong");
-      title.textContent = "DNS سریع‌تر در همین تست: " + dns.name;
-      const description = document.createElement("p");
-      description.textContent = "پاسخ DNS اصلی: " + optimizerText(dns.measured_primary_ms, " ms") +
-        " · DNS دوم نیز پاسخ معتبر داده است. " + (dns.reason || "") +
-        ". جایگزینی فقط با تأیید شما انجام می‌شود.";
-      const button = document.createElement("button");
-      button.className = "btn btn-gold";
-      button.textContent = "اعمال DNS پیشنهادی";
-      button.onclick = () => applyInternetDnsRecommendation(dns.profile_id, dns.name);
-      card.append(title, description, button);
-      recommendation.appendChild(card);
-    }
-
-    const guidance = Array.isArray(report.recommendations) ? report.recommendations : [];
-    if (guidance.length) {
-      const list = document.createElement("div");
-      list.className = "optimizer-guidance-list";
-      guidance.forEach(message => {
-        const item = document.createElement("div");
-        item.className = "optimizer-guidance-item";
-        item.textContent = String(message);
-        list.appendChild(item);
-      });
-      recommendation.appendChild(list);
-    }
-
-    if (!dns && !guidance.length) {
       const empty = document.createElement("div");
       empty.className = "optimizer-empty";
-      empty.textContent = "در این تست، تغییر یا اصلاح مشخصی پیشنهاد نشد. اگر مسیر بازی همچنان مشکل دارد، نتیجهٔ اختصاصی سرور بازی را نیز باید اندازه‌گیری کرد.";
-      recommendation.appendChild(empty);
+      empty.textContent = "موردی برای نمایش وجود ندارد";
+      findings.appendChild(empty);
     }
+
+    const actionsPanel = document.getElementById("internetOptimizerActions");
+    actionsPanel.replaceChildren();
+    const actions = Array.isArray(report.optimization_actions) ? report.optimization_actions : [];
+    const statusLabels = {
+      applied: "اعمال شد",
+      already: "از قبل فعال",
+      unchanged: "بدون تغییر",
+      skipped: "اجرا نشد",
+      failed: "ناموفق"
+    };
+    actions.forEach(action => {
+      const status = String(action.status || "info");
+      const row = document.createElement("div");
+      row.className = "optimizer-action-row " + status;
+      const bar = document.createElement("span");
+      bar.className = "optimizer-action-bar";
+      const copy = document.createElement("div");
+      copy.className = "optimizer-action-copy";
+      const title = document.createElement("strong");
+      title.textContent = optimizerCleanText(action.title || "عملیات شبکه");
+      const detail = document.createElement("p");
+      detail.textContent = optimizerCleanText(action.detail || "");
+      const state = document.createElement("span");
+      state.className = "optimizer-action-state";
+      state.textContent = statusLabels[status] || "ثبت شد";
+      copy.append(title, detail);
+      row.append(bar, copy, state);
+      actionsPanel.appendChild(row);
+    });
+    if (!actions.length) {
+      const empty = document.createElement("div");
+      empty.className = "optimizer-empty";
+      empty.textContent = "هیچ تغییری روی تنظیمات ویندوز لازم نبود";
+      actionsPanel.appendChild(empty);
+    }
+    if (report.dns_backup_available) {
+      const restoreButton = document.createElement("button");
+      restoreButton.id = "restoreOptimizerDnsBtn";
+      restoreButton.className = "btn optimizer-action-restore";
+      restoreButton.textContent = "بازگردانی DNS قبلی";
+      restoreButton.onclick = restoreAutomaticDns;
+      actionsPanel.appendChild(restoreButton);
+    }
+
+    renderOptimizerBeforeAfter(report);
     internetOptimizerRenderedAt = report.measured_at || Date.now();
   }
 
@@ -3426,22 +3497,35 @@ HTML_UI = r"""<!DOCTYPE html>
       const panel = document.getElementById("internetOptimizerProgressPanel");
       const progress = Math.max(0, Math.min(100, Number(state.progress || 0)));
       const running = !!state.running;
+      const hero = document.querySelector(".optimizer-hero");
+      if (hero) hero.classList.toggle("optimizing", running);
       panel.classList.toggle("active", running || !!state.result || !!state.error || state.phase === "cancelled");
       document.getElementById("internetOptimizerProgressFill").style.width = progress + "%";
       optimizerSetText("internetOptimizerProgressValue", progress + "%");
-      optimizerSetText("internetOptimizerPhase", state.phase === "complete" ? "تحلیل تکمیل شد" :
-        state.phase === "failed" ? "تحلیل ناموفق بود" :
-        state.phase === "cancelled" ? "تحلیل متوقف شد" : "در حال تحلیل شبکه");
-      optimizerSetText("internetOptimizerProgressMessage", state.error || state.message || "در حال بررسی…");
+      const phases = {
+        starting: "در حال آماده‌سازی",
+        adapter: "در حال شناسایی کارت شبکه",
+        diagnosis: "در حال اندازه‌گیری مسیر اینترنت",
+        local: "در حال بررسی کیفیت ارتباط محلی",
+        reachability: "در حال سنجش دسترسی اینترنت",
+        dns: "در حال سنجش DNS",
+        optimizing: "در حال اعمال تنظیمات بهینه‌سازی",
+        verifying: "در حال اندازه‌گیری مجدد اتصال",
+        complete: "بهینه‌سازی تکمیل شد",
+        failed: "اجرای بهینه‌سازی ناموفق بود",
+        cancelled: "عملیات متوقف شد"
+      };
+      optimizerSetText("internetOptimizerPhase", phases[state.phase] || (running ? "در حال اجرای بهینه‌سازی" : "عملیات پایان یافت"));
+      optimizerSetText("internetOptimizerProgressMessage", state.error || state.message || "در حال بررسی");
       document.getElementById("internetOptimizerStartBtn").disabled = running;
       document.getElementById("internetOptimizerCancelBtn").style.display = running ? "inline-flex" : "none";
       if (!running && state.result) renderInternetOptimizerReport(state.result);
       if (!running && internetOptimizerPollTimer) {
         clearInterval(internetOptimizerPollTimer);
         internetOptimizerPollTimer = null;
-        if (state.result) notify("تحلیل هوشمند اینترنت تکمیل شد");
-        else if (state.error) notify(state.error, true);
-        else if (state.phase === "cancelled") notify("تحلیل شبکه متوقف شد");
+        if (state.result) notify("بهینه‌سازی و سنجش مجدد تکمیل شد");
+        else if (state.error) notify(optimizerCleanText(state.error), true);
+        else if (state.phase === "cancelled") notify("عملیات متوقف شد");
       }
     } catch (error) {
       console.debug("Internet optimizer status is temporarily unavailable.", error);
