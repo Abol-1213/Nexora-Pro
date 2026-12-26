@@ -351,6 +351,71 @@ class CoreTests(unittest.TestCase):
         settings = html[html.index('id="tab-settings"'):html.index('id="tab-about"')]
         self.assertNotIn('onclick="resetDns()"', settings)
 
+
+    def test_general_and_store_game_is_fully_removed(self):
+        self.assertNotIn("general", app.GAME_DNS)
+        self.assertNotIn("General & Store", app.HTML_UI)
+        self.assertNotIn('"general":', inspect.getsource(app.get_game_art_uri))
+        self.assertNotIn('"general":', inspect.getsource(app.Api.game_art_fallback))
+
+    def test_titlebar_has_minimize_maximize_and_hide_controls(self):
+        html = app.HTML_UI
+        self.assertIn('title="کمینه‌سازی"', html)
+        self.assertIn('id="maximizeWindowBtn"', html)
+        self.assertIn('onclick="toggleWindowMaximize()"', html)
+        self.assertIn('title="مخفی‌سازی به سینی سیستم"', html)
+        self.assertIn('def toggle_maximize(self):', inspect.getsource(app.Api.toggle_maximize))
+
+    def test_close_hides_to_tray_and_explicit_tray_exit_destroys_window(self):
+        api = object.__new__(app.Api)
+        api.window = MagicMock()
+        api.tray_icon = MagicMock()
+        api._allow_exit = False
+        api.close_window()
+        api.window.hide.assert_called_once()
+        api.window.destroy.assert_not_called()
+        api.exit_application()
+        api.tray_icon.stop.assert_called_once()
+        api.window.destroy.assert_called_once()
+        self.assertTrue(api._allow_exit)
+
+    def test_native_close_is_routed_to_tray_unless_explicit_exit(self):
+        api = object.__new__(app.Api)
+        api.window = MagicMock()
+        api._allow_exit = False
+        self.assertFalse(api.handle_window_closing())
+        api.window.hide.assert_called_once()
+        api._allow_exit = True
+        self.assertTrue(api.handle_window_closing())
+
+    def test_tray_menu_has_show_and_full_exit_actions(self):
+        tray_source = inspect.getsource(app.start_system_tray)
+        self.assertIn("pystray.MenuItem", tray_source)
+        self.assertIn("نمایش NEXORA PRO", tray_source)
+        self.assertIn("خروج کامل", tray_source)
+        self.assertIn("icon.run", tray_source)
+
+    def test_valorant_hero_uses_full_contain_fit_without_cutting_character(self):
+        html = app.HTML_UI
+        self.assertIn('heroBanner.classList.toggle("valorant-mode", key === "valorant")', html)
+        self.assertIn('.hero-banner.valorant-mode #gameHeroImg { object-fit:contain', html)
+        self.assertIn('.hero-banner.valorant-mode .hero-backdrop { display:block', html)
+
+    def test_hero_metadata_remains_readable_over_light_artwork(self):
+        self.assertIn('class="hero-meta-card"', app.HTML_UI)
+        self.assertIn(".hero-meta-card {", app.HTML_UI)
+        self.assertIn("background:linear-gradient(145deg,rgba(5,8,14,.91)", app.HTML_UI)
+
+    def test_navigation_icons_and_page_heading_have_refined_styling(self):
+        html = app.HTML_UI
+        self.assertIn("nav-icon-settings", html)
+        self.assertIn("page-title-chip", html)
+        self.assertIn(".nav-icon svg { width:20px", html)
+        self.assertIn(".settings-heading .settings-title { color:#fff0bd", html)
+
+    def test_user_facing_html_text_has_no_trailing_full_stops(self):
+        self.assertNotRegex(app.HTML_UI, r'[^\\s<>]\\.(?=\\s*</[A-Za-z])')
+
     def test_legacy_account_api_endpoints_are_disabled(self):
         for method in ("signup", "resend_otp", "verify_otp", "login", "activate_vip"):
             self.assertFalse(hasattr(app.Api, method))

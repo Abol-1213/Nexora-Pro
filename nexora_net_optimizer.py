@@ -25,6 +25,7 @@ import urllib.request
 from pathlib import Path
 from email.message import EmailMessage
 import webview
+import pystray
 
 if getattr(sys, "frozen", False):
     BASE_DIR = os.path.dirname(sys.executable)
@@ -56,7 +57,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -259,7 +260,6 @@ def get_game_art_uri(key: str) -> str:
         "cs2": ("cs2.jpg", "cs2.webp", "cs2.png", "cs2.svg"),
         "valorant": ("valorant.jpg", "valorant.webp", "valorant.png", "valorant.svg"),
         "cod": ("cod.jpg", "cod.webp", "cod.png", "cod.svg"),
-        "general": ("general.jpg", "general.webp", "general.png", "general.svg"),
     }
     path = find_asset_path(mapping.get(key, ()))
     if path:
@@ -335,20 +335,7 @@ GAME_DNS = {
             {"name": "Lumen Backbone", "primary": "4.2.2.3", "secondary": "4.2.2.4", "tier": "CORE"},
         ],
     },
-    "general": {
-        "title": "General & Store",
-        "tag": "STEAM · LAUNCHERS · CDN",
-        "servers": [
-            {"name": "Shecan Pro", "primary": "178.22.122.100", "secondary": "185.51.200.2", "tier": "BYPASS"},
-            {"name": "403.online", "primary": "10.202.10.202", "secondary": "10.202.10.102", "tier": "BYPASS"},
-            {"name": "Begzar", "primary": "185.55.226.26", "secondary": "185.55.225.25", "tier": "BYPASS"},
-            {"name": "Cloudflare", "primary": "1.1.1.1", "secondary": "1.0.0.1", "tier": "ULTRA"},
-            {"name": "NextDNS Edge", "primary": "45.90.28.0", "secondary": "45.90.30.0", "tier": "ULTRA"},
-            {"name": "Yandex Basic", "primary": "77.88.8.8", "secondary": "77.88.8.1", "tier": "CORE"},
-            {"name": "AdGuard Unfiltered", "primary": "94.140.14.14", "secondary": "94.140.15.15", "tier": "PRO"},
-            {"name": "Quad9", "primary": "9.9.9.9", "secondary": "149.112.112.112", "tier": "PRO"},
-        ],
-    },
+
 }
 
 VIP_SERVERS = [
@@ -979,6 +966,33 @@ HTML_UI = r"""<!DOCTYPE html>
   .hero-banner, .toast, .games-menu { box-shadow: 0 8px 20px rgba(0,0,0,.24) !important; }
   .logo-img, .nav-icon, .vip-emblem { box-shadow: none !important; }
   *, *::before, *::after { scroll-behavior: auto !important; }
+
+  /* NEXORA 1.2.0 — polished Windows controls, headings and game hero metadata. */
+  .custom-titlebar .window-actions { align-items:center; gap:7px; }
+  .window-action { width:36px !important; height:30px !important; display:inline-grid; place-items:center; font-size:17px !important; background:linear-gradient(145deg,rgba(255,255,255,.075),rgba(255,255,255,.025)) !important; border:1px solid rgba(230,190,92,.22) !important; box-shadow:inset 0 1px 0 rgba(255,255,255,.06); transition:background .16s ease,border-color .16s ease,transform .16s ease; }
+  .window-action svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+  .window-action:hover { transform:translateY(-1px); background:linear-gradient(145deg,rgba(250,204,21,.24),rgba(250,204,21,.08)) !important; border-color:rgba(250,204,21,.5) !important; }
+  .window-action.close:hover { background:linear-gradient(145deg,#d94b4b,#8d2020) !important; }
+  .page-title-chip { display:inline-flex; align-items:center; gap:12px; min-height:40px; padding:8px 16px 8px 15px; border:1px solid rgba(250,204,21,.22); border-radius:12px; background:linear-gradient(105deg,rgba(250,204,21,.13),rgba(56,189,248,.06) 58%,rgba(17,21,30,.82)); box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 6px 18px rgba(0,0,0,.2); color:#fff3c4; font-size:15px; font-weight:900; letter-spacing:.1px; }
+  .page-title-chip::before { content:""; display:block; width:4px; height:21px; border-radius:99px; background:linear-gradient(180deg,#fff1ad,#d49a22 55%,#52c9e8); box-shadow:0 0 13px rgba(250,204,21,.42); }
+  .nav { min-height:58px !important; border-radius:13px !important; margin:2px 0; transition:background .18s ease,border-color .18s ease,transform .18s ease,box-shadow .18s ease !important; }
+  .nav:hover { transform:translateX(-3px); border-color:rgba(255,255,255,.07); }
+  .nav-icon { flex:0 0 35px; width:35px !important; height:35px !important; border-radius:11px !important; display:inline-grid !important; place-items:center !important; transition:transform .18s ease,box-shadow .18s ease; }
+  .nav-icon svg { width:20px; height:20px; display:block; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+  .nav-icon-games { color:#74d7ff !important; background:linear-gradient(145deg,rgba(31,157,207,.21),rgba(31,157,207,.07)) !important; border:1px solid rgba(75,193,236,.18); }
+  .nav-icon-settings { color:#ffd36b !important; background:linear-gradient(145deg,rgba(232,164,45,.22),rgba(232,164,45,.07)) !important; border:1px solid rgba(250,204,21,.2); }
+  .nav-icon-about { color:#b6a2ff !important; background:linear-gradient(145deg,rgba(133,105,235,.22),rgba(133,105,235,.07)) !important; border:1px solid rgba(163,141,255,.2); }
+  .nav.active .nav-icon { transform:scale(1.04); box-shadow:0 0 18px currentColor; }
+  .top { border-bottom:1px solid rgba(250,204,21,.16) !important; background:radial-gradient(ellipse at 12% 0%,rgba(250,204,21,.075),transparent 36%),linear-gradient(90deg,rgba(8,10,15,.98),rgba(13,16,24,.96)) !important; }
+  .settings-eyebrow { display:inline-flex; align-items:center; gap:8px; padding:5px 9px; border:1px solid rgba(250,204,21,.2); border-radius:7px; background:linear-gradient(90deg,rgba(250,204,21,.12),rgba(250,204,21,.025)); color:#f6d47b !important; letter-spacing:1.7px !important; }
+  .settings-heading .settings-title { color:#fff0bd; text-shadow:0 3px 18px rgba(250,204,21,.09); }
+  .settings-heading .settings-description { color:#aab4c4; }
+  .hero-meta-card { direction:rtl; text-align:right !important; display:grid; gap:7px; min-width:190px; padding:13px 16px; border-radius:13px; color:#f8fafc !important; font-size:12px; font-weight:750; line-height:1.8; background:linear-gradient(145deg,rgba(5,8,14,.91),rgba(8,12,20,.78)); border:1px solid rgba(255,218,133,.4); box-shadow:0 10px 28px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08); text-shadow:0 1px 3px #000; backdrop-filter:blur(8px); }
+  .hero-meta-card b { color:#ffe08a !important; font-size:13px; }
+  .hero-banner.valorant-mode { height:clamp(310px,34vw,430px) !important; background:radial-gradient(ellipse at center,rgba(80,73,132,.3),#070910 76%); }
+  .hero-banner.valorant-mode .hero-backdrop { display:block !important; opacity:.72 !important; filter:blur(22px) brightness(.42) saturate(.9) !important; background-position:center 25% !important; background-size:cover !important; }
+  .hero-banner.valorant-mode #gameHeroImg { object-fit:contain !important; object-position:center center !important; width:100% !important; height:100% !important; padding:5px !important; background:transparent !important; }
+
 </style>
 </head>
 <body>
@@ -986,8 +1000,9 @@ HTML_UI = r"""<!DOCTYPE html>
   <div class="custom-titlebar">
     <div class="titlebar-brand"><img id="titlebarLogo" alt=""> NEXORA PRO</div>
     <div class="window-actions">
-      <button class="window-action" title="کوچک‌کردن" onclick="window.pywebview.api.minimize_window()">−</button>
-      <button class="window-action close" title="بستن" onclick="window.pywebview.api.close_window()">×</button>
+      <button class="window-action minimize" title="کمینه‌سازی" aria-label="کمینه‌سازی" onclick="window.pywebview.api.minimize_window()">−</button>
+      <button class="window-action maximize" id="maximizeWindowBtn" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی" onclick="toggleWindowMaximize()"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg></button>
+      <button class="window-action close" title="مخفی‌سازی به سینی سیستم" aria-label="مخفی‌سازی به سینی سیستم" onclick="window.pywebview.api.close_window()">×</button>
     </div>
   </div>
   <aside class="sidebar" id="mainSidebar">
@@ -999,22 +1014,22 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
     </div>
     <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)">
-      <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5h11a4 4 0 0 1 3.8 5.2l-.7 2.2a2.5 2.5 0 0 1-4.1 1.1L14.7 16h-5.4l-1.8 2a2.5 2.5 0 0 1-4.1-1.1l-.7-2.2a4 4 0 0 1 3.8-5.2Z"/><path d="M8 12v4M6 14h4M16.5 13.2h.01M18.5 15.4h.01"/></svg></span>
+      <span class="nav-icon nav-icon-games"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5h11a4 4 0 0 1 3.8 5.2l-.7 2.2a2.5 2.5 0 0 1-4.1 1.1L14.7 16h-5.4l-1.8 2a2.5 2.5 0 0 1-4.1-1.1l-.7-2.2a4 4 0 0 1 3.8-5.2Z"/><path d="M8 12v4M6 14h4M16.5 13.2h.01M18.5 15.4h.01"/></svg></span>
       <span>DNS بازی‌ها</span>
     </button>
     <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)">
-      <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.7a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6Z"/><path d="m19.4 15 .1.1a1.7 1.7 0 0 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 0 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 0 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 0 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 0 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V2.9a1.7 1.7 0 0 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 0 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 0 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2 2.9Z"/></svg></span>
+      <span class="nav-icon nav-icon-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="m19.2 13.8.1.1a1.55 1.55 0 0 1-2.2 2.2l-.1-.1a1.55 1.55 0 0 0-2.65 1.1v.15a1.55 1.55 0 0 1-3.1 0v-.15a1.55 1.55 0 0 0-2.65-1.1l-.1.1a1.55 1.55 0 0 1-2.2-2.2l.1-.1a1.55 1.55 0 0 0-1.1-2.65h-.15a1.55 1.55 0 0 1 0-3.1h.15a1.55 1.55 0 0 0 1.1-2.65l-.1-.1a1.55 1.55 0 0 1 2.2-2.2l.1.1a1.55 1.55 0 0 0 2.65-1.1v-.15a1.55 1.55 0 0 1 3.1 0v.15a1.55 1.55 0 0 0 2.65 1.1l.1-.1a1.55 1.55 0 0 1 2.2 2.2l-.1.1a1.55 1.55 0 0 0 1.1 2.65h.15a1.55 1.55 0 0 1 0 3.1h-.15a1.55 1.55 0 0 0-1.1 2.65Z"/></svg></span>
       <span>تنظیمات</span>
     </button>
     <button class="nav" data-title="درباره برنامه" onclick="openTab('about', this)">
-      <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg></span>
+      <span class="nav-icon nav-icon-about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg></span>
       <span>درباره برنامه</span>
     </button>
   </aside>
 
   <section class="main">
     <div class="top">
-      <div id="tabTitle" style="font-weight:900;font-size:15px;">DNS بازی‌ها</div>
+      <div id="tabTitle" class="page-title-chip">DNS بازی‌ها</div>
       <div class="conn-badge">
         <span class="conn-dot"></span>
         <span id="connText">در حال بررسی</span>
@@ -1031,8 +1046,8 @@ HTML_UI = r"""<!DOCTYPE html>
               <div class="hero-tag" id="gameHeroTag">VALVE SOURCE 2 · COMPETITIVE</div>
               <div class="hero-title" id="gameHeroTitle">Counter-Strike 2</div>
             </div>
-            <div style="text-align:left;font-size:12px;color:#cbd5e1;">
-              <div>تعداد سرورها: <b id="serverCount" style="color:var(--gold)">8</b></div>
+            <div class="hero-meta-card">
+              <div>تعداد سرورها: <b id="serverCount">8</b></div>
               <div>حالت انتخاب: <b>Smart Score</b></div>
             </div>
           </div>
@@ -1082,7 +1097,7 @@ HTML_UI = r"""<!DOCTYPE html>
             <div>
               <div class="settings-eyebrow">NEXORA CONTROL CENTER</div>
               <div class="settings-title">مرکز کنترل شبکه</div>
-              <div class="settings-description">وضعیت اتصال را ببینید، مشکلات رایج را بررسی کنید و ابزارهای نگهداری شبکه را در دسترس داشته باشید.</div>
+              <div class="settings-description">وضعیت اتصال را ببینید، مشکلات رایج را بررسی کنید و ابزارهای نگهداری شبکه را در دسترس داشته باشید</div>
             </div>
             <button class="btn refresh-network-btn" onclick="refreshNetworkInfo(false)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg>
@@ -1094,7 +1109,7 @@ HTML_UI = r"""<!DOCTYPE html>
             <div class="network-status-copy">
               <div class="network-status-kicker">وضعیت کارت شبکه</div>
               <h3 id="networkAdapterName">در حال دریافت اطلاعات…</h3>
-              <p>اطلاعات از تنظیمات فعلی ویندوز خوانده می‌شود و تغییری در اتصال ایجاد نمی‌کند.</p>
+              <p>اطلاعات از تنظیمات فعلی ویندوز خوانده می‌شود و تغییری در اتصال ایجاد نمی‌کند</p>
             </div>
             <div class="network-link-state" id="networkLinkState">
               <span class="network-state-dot"></span>
@@ -1157,10 +1172,10 @@ HTML_UI = r"""<!DOCTYPE html>
                 </div>
                 <button id="runDiagnosticsBtn" class="btn btn-gold diagnostics-start-btn" onclick="runNetworkDiagnostics()">شروع عیب‌یابی</button>
               </div>
-              <div class="diagnostics-note">این تست کیفیت پاسخ به آدرس‌های مقصد را می‌سنجد؛ نتیجه آن لزوماً معادل پینگ سرور بازی نیست.</div>
-              <div class="diagnostics-summary" id="diagnosticsSummary">برای بررسی وضعیت، شروع عیب‌یابی را انتخاب کنید.</div>
+              <div class="diagnostics-note">این تست کیفیت پاسخ به آدرس‌های مقصد را می‌سنجد؛ نتیجه آن لزوماً معادل پینگ سرور بازی نیست</div>
+              <div class="diagnostics-summary" id="diagnosticsSummary">برای بررسی وضعیت، شروع عیب‌یابی را انتخاب کنید</div>
               <div class="diagnostics-results" id="diagnosticsResults">
-                <div class="diagnostics-empty">نتایج تست پس از اجرا در این قسمت نمایش داده می‌شوند.</div>
+                <div class="diagnostics-empty">نتایج تست پس از اجرا در این قسمت نمایش داده می‌شوند</div>
               </div>
             </section>
           </div>
@@ -1182,7 +1197,7 @@ HTML_UI = r"""<!DOCTYPE html>
                 <div class="update-icon">↻</div>
                 <div class="update-copy">
                   <div class="update-title">بررسی نسخه جدید</div>
-                  <div class="update-status" id="updateStatus">برای بررسی به‌روزرسانی، دکمه را انتخاب کنید.</div>
+                  <div class="update-status" id="updateStatus">برای بررسی به‌روزرسانی، دکمه را انتخاب کنید</div>
                 </div>
                 <div class="update-actions">
                   <button id="checkUpdateBtn" class="btn btn-gold" onclick="checkForUpdates(false)">بررسی نسخه جدید</button>
@@ -1202,13 +1217,13 @@ HTML_UI = r"""<!DOCTYPE html>
         <div class="card card-pad about-card">
           <div class="about-brand"><img id="aboutLogo" alt="Nexora Pro"><div><div class="about-title">NEXORA PRO</div><div class="about-subtitle">GAME NETWORK COMPANION</div></div></div>
           <div class="about-version">نسخه <strong id="aboutVersion">1.0.8</strong></div>
-          <p>نکسورا پرو ابزاری برای مدیریت تنظیمات DNS و سنجش پاسخ شبکه است.</p>
+          <p>نکسورا پرو ابزاری برای مدیریت تنظیمات DNS و سنجش پاسخ شبکه است</p>
           <div class="about-grid">
             <div class="stat-tile"><strong>مدیریت DNS</strong><span>تنظیم و بازنشانی DNS کارت شبکه</span></div>
             <div class="stat-tile"><strong>سنجش شبکه</strong><span>اندازه‌گیری پینگ، جیتر و packet loss</span></div>
             <div class="stat-tile"><strong>پشتیبانی بازی‌ها</strong><span>مدیریت پروفایل‌های شبکه برای بازی‌های منتخب</span></div>
           </div>
-          <div class="about-note">نتایج سنجش ICMP لزوماً معادل مسیر واقعی ترافیک بازی نیستند.</div>
+          <div class="about-note">نتایج سنجش ICMP لزوماً معادل مسیر واقعی ترافیک بازی نیستند</div>
         </div>
       </div>
     </div>
@@ -1240,6 +1255,24 @@ HTML_UI = r"""<!DOCTYPE html>
     }
   }
 
+  async function toggleWindowMaximize() {
+    const button = document.getElementById("maximizeWindowBtn");
+    try {
+      const isMaximized = await window.pywebview.api.toggle_maximize();
+      if (isMaximized) {
+        button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="4" width="12" height="12" rx="1.5"/><path d="M6 8H5.5A1.5 1.5 0 0 0 4 9.5v9A1.5 1.5 0 0 0 5.5 20h9a1.5 1.5 0 0 0 1.5-1.5V18"/></svg>';
+        button.title = "بازگردانی اندازه";
+        button.setAttribute("aria-label", "بازگردانی اندازه");
+      } else {
+        button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>';
+        button.title = "بزرگ‌نمایی";
+        button.setAttribute("aria-label", "بزرگ‌نمایی");
+      }
+    } catch (error) {
+      notify("تغییر اندازه پنجره انجام نشد", true);
+    }
+  }
+
   function toggleDrop(e) {
     e.stopPropagation();
     document.getElementById("gamesDrop").classList.toggle("open");
@@ -1252,6 +1285,8 @@ HTML_UI = r"""<!DOCTYPE html>
     document.getElementById("selectedGameLabel").textContent = g.title;
     const hero = document.getElementById("gameHeroImg");
     const backdrop = document.getElementById("gameHeroBackdrop");
+    const heroBanner = document.querySelector(".hero-banner");
+    heroBanner.classList.toggle("valorant-mode", key === "valorant");
     const setArtwork = (src) => {
       hero.src = src;
       backdrop.style.backgroundImage = 'url("' + String(src).replace(/"/g, "%22") + '")';
@@ -1301,7 +1336,7 @@ HTML_UI = r"""<!DOCTYPE html>
     document.getElementById("aboutVersion").textContent = st.version || APP_VERSION;
     if (st.version) {
       document.getElementById("currentVersion").textContent = st.version;
-      document.getElementById("updateStatus").textContent = "نسخه فعلی " + st.version + " نصب شده است.";
+      document.getElementById("updateStatus").textContent = "نسخه فعلی " + st.version + " نصب شده است";
     }
 
     gamesMeta = st.games || {};
@@ -1479,7 +1514,7 @@ HTML_UI = r"""<!DOCTYPE html>
       }
       const rows = response.tests || [];
       const reachable = rows.filter(row => Number(row.loss) < 100);
-      summary.textContent = reachable.length + " مقصد از " + rows.length + " مقصد پاسخ داده‌اند.";
+      summary.textContent = reachable.length + " مقصد از " + rows.length + " مقصد پاسخ داده‌اند";
       results.innerHTML = "";
       rows.forEach(row => {
         const line = document.createElement("div");
@@ -1500,10 +1535,10 @@ HTML_UI = r"""<!DOCTYPE html>
         line.append(node, latency, loss);
         results.appendChild(line);
       });
-      if (!rows.length) results.innerHTML = '<div class="diagnostics-empty">نتیجه‌ای دریافت نشد.</div>';
+      if (!rows.length) results.innerHTML = '<div class="diagnostics-empty">نتیجه‌ای دریافت نشد</div>';
     } catch (e) {
-      summary.textContent = "اجرای عیب‌یابی ناموفق بود؛ دوباره تلاش کنید.";
-      results.innerHTML = '<div class="diagnostics-empty">ارتباط با بخش عیب‌یابی برقرار نشد.</div>';
+      summary.textContent = "اجرای عیب‌یابی ناموفق بود؛ دوباره تلاش کنید";
+      results.innerHTML = '<div class="diagnostics-empty">ارتباط با بخش عیب‌یابی برقرار نشد</div>';
     } finally {
       button.disabled = false;
       button.textContent = "شروع عیب‌یابی";
@@ -1525,7 +1560,7 @@ HTML_UI = r"""<!DOCTYPE html>
         return;
       }
       if (result.is_update) {
-        status.textContent = "نسخه جدید " + result.latest_version + " در دسترس است.";
+        status.textContent = "نسخه جدید " + result.latest_version + " در دسترس است";
         downloadBtn.style.display = result.download_available ? "inline-block" : "none";
         if (!silent) notify("نسخه جدید Nexora Pro پیدا شد");
       } else {
@@ -1533,7 +1568,7 @@ HTML_UI = r"""<!DOCTYPE html>
         if (!silent) notify("آخرین نسخه نصب شده است");
       }
     } catch (e) {
-      status.textContent = "بررسی به‌روزرسانی انجام نشد؛ اتصال اینترنت را بررسی کنید.";
+      status.textContent = "بررسی به‌روزرسانی انجام نشد؛ اتصال اینترنت را بررسی کنید";
       if (!silent) notify("ارتباط با سرویس به‌روزرسانی برقرار نشد", true);
     } finally {
       btn.disabled = false;
@@ -1617,6 +1652,9 @@ HTML_UI = r"""<!DOCTYPE html>
 class Api:
     def __init__(self):
         self.window = None
+        self.tray_icon = None
+        self._is_maximized = False
+        self._allow_exit = False
         self.adapter = "در حال شناسایی شبکه…"
         self._adapter_ready = threading.Event()
         self.logo = get_logo_data_uri()
@@ -1637,11 +1675,54 @@ class Api:
         return {"ready": self._adapter_ready.is_set(), "adapter": self.adapter}
 
     def minimize_window(self):
+        """Minimize to the Windows taskbar."""
         if self.window:
             self.window.minimize()
         return True
 
+    def toggle_maximize(self):
+        """Toggle normal Windows maximize/restore, not exclusive fullscreen."""
+        if not self.window:
+            return self._is_maximized
+        self._is_maximized = not self._is_maximized
+        if self._is_maximized:
+            self.window.maximize()
+        else:
+            self.window.restore()
+        return self._is_maximized
+
+    def show_window(self):
+        """Show the hidden window from the system tray."""
+        if self.window:
+            self.window.show()
+            if self._is_maximized:
+                self.window.maximize()
+            else:
+                self.window.restore()
+        return True
+
     def close_window(self):
+        """Hide to the system tray instead of terminating the application."""
+        if self.window:
+            self.window.hide()
+        return True
+
+    def handle_window_closing(self):
+        """Route Alt+F4/native close to the tray; allow only an explicit tray exit."""
+        if self._allow_exit:
+            return True
+        if self.window:
+            self.window.hide()
+        return False
+
+    def exit_application(self):
+        """Terminate completely when the user chooses Exit from the tray menu."""
+        self._allow_exit = True
+        if self.tray_icon:
+            try:
+                self.tray_icon.stop()
+            except Exception:
+                logging.exception("Could not stop the system tray icon")
         if self.window:
             self.window.destroy()
         return True
@@ -1651,7 +1732,6 @@ class Api:
             "cs2": ("cs2.jpg", "cs2.svg"),
             "valorant": ("valorant.jpg", "valorant.svg"),
             "cod": ("cod.jpg", "cod.svg"),
-            "general": ("general.jpg", "general.svg"),
         }
         path = find_asset_path(fallbacks.get(str(key), ()))
         return read_file_data_uri(path) if path else make_solid_png_uri(40, 46, 62)
@@ -1998,7 +2078,7 @@ def ensure_admin() -> bool:
         result = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
         if result <= 32:
             logging.error("Administrator elevation was not started (ShellExecute=%s)", result)
-            ctypes.windll.user32.MessageBoxW(None, "برای اجرای Nexora Pro باید دسترسی مدیر را تأیید کنید.", "Nexora Pro", 0x10)
+            ctypes.windll.user32.MessageBoxW(None, "برای اجرای Nexora Pro باید دسترسی مدیر را تأیید کنید", "Nexora Pro", 0x10)
             return False
         return False  # The elevated child will continue; this process must exit.
     except Exception:
@@ -2075,11 +2155,41 @@ def build_startup_html(api):
     html = re.sub(r'(id="aboutVersion">)[^<]*', rf'\g<1>{APP_VERSION}', html, count=1)
     html = re.sub(
         r'(id="updateStatus">)[^<]*',
-        rf'\g<1>نسخه فعلی {APP_VERSION} نصب شده است.',
+        rf'\g<1>نسخه فعلی {APP_VERSION} نصب شده است',
         html,
         count=1,
     )
     return html
+
+
+def start_system_tray(api):
+    """Create the Windows notification-area icon and its Show/Exit menu."""
+    if sys.platform != "win32":
+        return None
+    try:
+        from PIL import Image
+
+        icon_path = find_asset_path(("nexora.ico",))
+        if not icon_path:
+            raise FileNotFoundError("Bundled Nexora tray icon was not found")
+        tray_image = Image.open(icon_path).convert("RGBA")
+        tray_image.thumbnail((64, 64), Image.Resampling.LANCZOS)
+        menu = pystray.Menu(
+            pystray.MenuItem("نمایش NEXORA PRO", lambda icon, item: api.show_window(), default=True),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("خروج کامل", lambda icon, item: api.exit_application()),
+        )
+        icon = pystray.Icon("NexoraPro", tray_image, "NEXORA PRO", menu=menu)
+        api.tray_icon = icon
+        threading.Thread(
+            target=icon.run,
+            name="NexoraSystemTray",
+            daemon=True,
+        ).start()
+        return icon
+    except Exception:
+        logging.exception("Could not initialize the Windows system tray icon")
+        return None
 
 
 def main():
@@ -2093,7 +2203,18 @@ def main():
     window = webview.create_window(title, html=build_startup_html(api), js_api=api, width=1360, height=900, min_size=(1080, 740), resizable=True, frameless=True)
     api.window = window
     window.events.shown += lambda: apply_windows_icon(title)
-    webview.start(debug=False)
+    window.events.closing += api.handle_window_closing
+    window.events.maximized += lambda: setattr(api, "_is_maximized", True)
+    window.events.restored += lambda: setattr(api, "_is_maximized", False)
+    start_system_tray(api)
+    try:
+        webview.start(debug=False)
+    finally:
+        if api.tray_icon:
+            try:
+                api.tray_icon.stop()
+            except Exception:
+                logging.exception("Could not stop system tray during shutdown")
 
 
 if __name__ == "__main__":
