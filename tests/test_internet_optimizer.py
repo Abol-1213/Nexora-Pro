@@ -102,6 +102,80 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
             progress_callback=progress,
         )
 
+    def test_one_missing_echo_in_twelve_is_not_classified_as_public_packet_loss(self):
+        ping_map = {
+            "1.1.1.1": metric("1.1.1.1", avg=28, loss=8.3),
+            "8.8.8.8": metric("8.8.8.8", avg=42, loss=8.3),
+            "9.9.9.9": metric("9.9.9.9", avg=40, loss=8.3),
+        }
+        optimizer = self._build_optimizer(ping_map=ping_map)
+        result = optimizer.diagnose({
+            "ok": True, "adapter": "Ethernet", "gateway": "192.168.1.1",
+            "dns": "192.168.1.1", "status": "Up",
+        })
+        ids = {item["id"] for item in result["findings"]}
+        self.assertNotIn("upstream_packet_loss", ids)
+
+    def test_repeated_tcp_success_prevents_icmp_rate_limit_from_becoming_confirmed_loss(self):
+        ping_map = {
+            "1.1.1.1": metric("1.1.1.1", avg=28, loss=16.7),
+            "8.8.8.8": metric("8.8.8.8", avg=42, loss=16.7),
+            "9.9.9.9": metric("9.9.9.9", avg=40, loss=16.7),
+        }
+        tcp_map = {
+            host: {
+                "host": host, "port": 443, "reachable": True, "latency_ms": 30.0,
+                "attempts": 3, "failures": 0, "loss_pct": 0.0,
+            }
+            for host in ("1.1.1.1", "9.9.9.9")
+        }
+        optimizer = self._build_optimizer(ping_map=ping_map, tcp_map=tcp_map)
+        result = optimizer.diagnose({
+            "ok": True, "adapter": "Ethernet", "gateway": "192.168.1.1",
+            "dns": "192.168.1.1", "status": "Up",
+        })
+        ids = {item["id"] for item in result["findings"]}
+        self.assertIn("icmp_loss_unconfirmed", ids)
+        self.assertNotIn("upstream_packet_loss", ids)
+
+    def test_tcp_rechecks_run_even_when_icmp_responds(self):
+        tcp_calls = []
+        ping_counts = []
+        def ping_runner(target, count, timeout):
+            ping_counts.append((target, count))
+            return metric(target, avg=25, loss=0)
+        def tcp_probe(address, port):
+            tcp_calls.append((address, port))
+            return {
+                "host": address, "port": port, "reachable": True, "latency_ms": 25,
+                "attempts": 3, "failures": 0, "loss_pct": 0,
+            }
+        optimizer = InternetOptimizer(
+            ping_runner=ping_runner,
+            dns_probe=lambda address: {"server": address, "ok": True, "latency_ms": 12, "rcode": 0, "samples": [12, 12]},
+            tcp_probe=tcp_probe,
+            wifi_reader=lambda: {"available": True, "signal_pct": 90, "channel": 36, "radio_type": "802.11ac"},
+            stats_reader=lambda _name: {"available": True, "rx_errors": 0, "tx_errors": 0, "rx_discards": 0, "tx_discards": 0},
+        )
+        result = optimizer.diagnose({
+            "ok": True, "adapter": "Ethernet", "gateway": "192.168.1.1",
+            "dns": "192.168.1.1", "status": "Up",
+        })
+        self.assertTrue(result["ok"])
+        self.assertEqual({address for address, _port in tcp_calls}, {"1.1.1.1", "9.9.9.9"})
+        self.assertTrue(all(count == 20 for _target, count in ping_counts))
+        self.assertEqual(len(result["tcp_checks"]), 2)
+
+    def test_wifi_parser_reads_localized_signal_and_channel_labels(self):
+        output = "Name : Wi-Fi\nSignalstärke : 87 %\nKanal : 44\nFunktyp : 802.11ax"
+        completed = subprocess.CompletedProcess(["netsh"], 0, output, "")
+        optimizer = InternetOptimizer(command_runner=lambda _command, timeout=5: completed)
+        result = optimizer._read_wifi_info()
+        self.assertTrue(result["available"])
+        self.assertEqual(result["signal_pct"], 87)
+        self.assertEqual(result["channel"], 44)
+        self.assertEqual(result["radio_type"], "802.11ax")
+
     def test_single_gateway_timeout_does_not_trigger_a_local_link_warning(self):
         ping_map = {
             "192.168.1.1": metric("192.168.1.1", avg=2, loss=8.3, jitter=0.5),
