@@ -100,7 +100,10 @@ def parse_ping_result(output: str, target: str = "", sent: int = 12) -> dict:
         loss = 100.0
 
     result["loss_pct"] = loss
-    result["received"] = min(sent, len(times))
+    result["received"] = (
+        max(0, min(sent, round(sent * (100.0 - loss) / 100.0)))
+        if loss_match else min(sent, len(times))
+    )
     result["samples"] = [round(value, 1) for value in times[:sent]]
     if times:
         result["avg_ms"] = round(statistics.mean(times), 1)
@@ -215,9 +218,10 @@ class InternetOptimizer:
             )
             with socket.socket(family, socket.SOCK_DGRAM) as client:
                 client.settimeout(timeout)
+                client.connect(destination)
                 started = time.perf_counter()
-                client.sendto(query, destination)
-                response, _ = client.recvfrom(2048)
+                client.send(query)
+                response = client.recv(2048)
                 elapsed = (time.perf_counter() - started) * 1000.0
             if len(response) < 12:
                 raise ValueError("DNS response is incomplete")
@@ -280,7 +284,7 @@ class InternetOptimizer:
 
     def _read_adapter_stats(self, adapter_name: str) -> dict:
         name = str(adapter_name or "").replace("'", "''")
-        if not name or len(name) > 128:
+        if not name or len(name) > 128 or any(ord(char) < 32 or ord(char) == 127 for char in name):
             return {"available": False}
         script = f"""
 $ErrorActionPreference = 'Stop'
@@ -588,10 +592,14 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         self._progress("local", 8, "در حال بررسی کارت شبکه و شاخص‌های محلی")
         stats_before = self.stats_reader(adapter_name)
         is_wifi = bool(re.search(r"wi.?fi|wireless|wlan|drahtlos", adapter_name, re.IGNORECASE))
-        wifi = self.wifi_reader() if is_wifi else {
+        wifi = (self.wifi_reader() or {}) if is_wifi else {
             "available": False, "signal_pct": None, "channel": None,
             "radio_type": "", "is_wifi": False,
         }
+        wifi.setdefault("available", False)
+        wifi.setdefault("signal_pct", None)
+        wifi.setdefault("channel", None)
+        wifi.setdefault("radio_type", "")
         wifi["is_wifi"] = is_wifi
 
         targets = list(PUBLIC_TARGETS)
