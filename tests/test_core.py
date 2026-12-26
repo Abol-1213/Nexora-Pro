@@ -148,17 +148,22 @@ class CoreTests(unittest.TestCase):
         self.assertIn("activate_existing_window", inspect.getsource(app.acquire_single_instance))
         self.assertIn("SetForegroundWindow", inspect.getsource(app.activate_existing_window))
 
-    def test_app_requests_admin_at_startup_before_initializing_ui(self):
+    def test_startup_requests_uac_for_a_separate_persistent_dns_worker(self):
         import inspect
         main_source = inspect.getsource(app.main)
-        admin_source = inspect.getsource(app.ensure_admin_startup)
-        self.assertIn("ensure_admin_startup", main_source)
-        self.assertLess(main_source.index("ensure_admin_startup"), main_source.index("acquire_single_instance"))
-        self.assertIn("is_admin()", admin_source)
-        self.assertIn('"runas"', admin_source)
-        self.assertIn("ShellExecuteW", admin_source)
-        self.assertIn("sys.executable", admin_source)
-        self.assertIn("--apply-dns-request", main_source)
+        worker_source = inspect.getsource(app.start_privileged_dns_worker)
+        self.assertIn("start_privileged_dns_worker()", main_source)
+        self.assertLess(main_source.index("acquire_single_instance"), main_source.index("start_privileged_dns_worker"))
+        self.assertLess(main_source.index("start_privileged_dns_worker"), main_source.index("webview.create_window"))
+        self.assertIn('"runas"', worker_source)
+        self.assertIn('"--dns-worker"', worker_source)
+        self.assertIn("ShellExecuteW", worker_source)
+        self.assertIn("sys.executable", worker_source)
+        self.assertNotIn("ensure_admin_startup", main_source)
+        self.assertIn("--dns-worker", main_source)
+        worker_loop = inspect.getsource(app.run_privileged_dns_worker)
+        self.assertIn("_parent_process_is_alive(parent_pid)", worker_loop)
+        self.assertIn("_execute_dns_action(request)", worker_loop)
         self.assertIn("get_privileged_dns_result", app.HTML_UI)
         helper_source = inspect.getsource(app.apply_privileged_dns_request)
         self.assertIn("_execute_dns_action", helper_source)
@@ -168,27 +173,55 @@ class CoreTests(unittest.TestCase):
         self.assertIn("PrivilegesRequired=lowest", installer)
         self.assertIn("Flags: postinstall nowait skipifsilent", installer)
         self.assertIn('WorkingDir: "{app}"', installer)
+        self.assertIn("keep the WebView host unelevated", main_source)
 
-    def test_admin_startup_does_not_relaunch_on_non_windows_or_when_already_elevated(self):
+    def test_worker_startup_skips_uac_when_not_windows_or_already_admin(self):
         with patch.object(app.sys, "platform", "linux"), patch.object(app, "is_admin", return_value=False):
-            self.assertTrue(app.ensure_admin_startup())
+            self.assertTrue(app.start_privileged_dns_worker())
         with patch.object(app.sys, "platform", "win32"), patch.object(app, "is_admin", return_value=True):
-            self.assertTrue(app.ensure_admin_startup())
+            self.assertTrue(app.start_privileged_dns_worker())
 
-    def test_dns_cache_flush_requires_admin_and_uses_a_short_timeout(self):
+    def test_dns_cache_flush_runs_directly_when_admin_or_queues_to_startup_worker(self):
         api = object.__new__(app.Api)
-        with patch.object(app.sys, "platform", "win32"):
-            with patch.object(app, "is_admin", return_value=False):
-                with patch.object(app, "run_hidden") as runner:
-                    denied = api.flush_dns_cache()
-        self.assertFalse(denied["ok"])
-        runner.assert_not_called()
-
+        api._connection_refresh_requested = threading.Event()
         with patch.object(app.sys, "platform", "win32"):
             with patch.object(app, "is_admin", return_value=True):
                 with patch.object(app, "run_hidden", return_value=MagicMock(returncode=0)) as runner:
                     success = api.flush_dns_cache()
         self.assertTrue(success["ok"])
+        runner.assert_called_once_with(["ipconfig", "/flushdns"], timeout=5)
+        self.assertTrue(api._connection_refresh_requested.is_set())
+
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app, "is_admin", return_value=False):
+                with patch.object(api, "_launch_privileged_dns_request",
+                                  return_value={"ok": True, "pending": True, "request_id": "a" * 32}) as queue:
+                    pending = api.flush_dns_cache()
+        self.assertTrue(pending["pending"])
+        queue.assert_called_once_with({"action": "flush"})
+
+    def test_dns_worker_executes_queued_requests_and_exits_with_its_parent(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            app.DNS_REQUEST_DIR = Path(directory)
+            request_id = "a" * 32
+            request_path, result_path = app._dns_request_files(request_id)
+            request_path.write_text(json.dumps({"action": "flush", "created_at": app.time.time()}), encoding="utf-8")
+            with patch.object(app.sys, "platform", "win32"):
+                with patch.object(app, "is_admin", return_value=True):
+                    with patch.object(app, "_parent_process_is_alive", side_effect=[True, False]):
+                        with patch.object(app, "_execute_dns_action", return_value={"ok": True, "msg": "done"}) as execute:
+                            with patch.object(app.time, "sleep"):
+                                code = app.run_privileged_dns_worker(98765, directory)
+            self.assertEqual(code, 0)
+            execute.assert_called_once()
+            self.assertTrue(result_path.exists())
+            self.assertFalse(app._dns_worker_ready_path(98765).exists())
+
+    def test_dns_cache_flush_action_does_not_require_a_network_adapter(self):
+        with patch.object(app, "run_hidden", return_value=MagicMock(returncode=0)) as runner:
+            result = app._execute_dns_action({"action": "flush"})
+        self.assertTrue(result["ok"])
         runner.assert_called_once_with(["ipconfig", "/flushdns"], timeout=5)
 
     def test_dns_reset_uses_bounded_shorter_waits_and_refreshes_connection_state(self):
@@ -461,7 +494,7 @@ class CoreTests(unittest.TestCase):
     def test_network_monitor_has_bounded_background_polling(self):
         source = inspect.getsource(app.Api._connection_monitor_loop)
         self.assertIn("self.network_overview()", source)
-        self.assertIn("self._connection_stop.wait(6.0)", source)
+        self.assertIn("self._connection_stop.wait(4.0)", source)
         self.assertIn("history[-24:]", source)
         self.assertIn('"probe_host": probe_host', source)
         self.assertIn('self._probe_external_connection(overview.get("dns", ""))', source)
@@ -491,6 +524,10 @@ class CoreTests(unittest.TestCase):
             self.assertIn(marker, app.HTML_UI)
         self.assertNotIn("پاسخ به 1.1.1.1", app.HTML_UI)
         self.assertIn('"سرور DNS فعال · " + data.probe_host', app.HTML_UI)
+        self.assertIn('<path id="connectionChartLine" d=""', app.HTML_UI)
+        self.assertIn('function connectionChartPath(points)', app.HTML_UI)
+        self.assertIn('requestAnimationFrame(drawFrame)', app.HTML_UI)
+        self.assertIn('const duration = 720;', app.HTML_UI)
         self.assertIn('<path id="connectionChartLine" d=""', app.HTML_UI)
         self.assertIn('function connectionChartPath(points)', app.HTML_UI)
         self.assertIn('requestAnimationFrame(drawFrame)', app.HTML_UI)
