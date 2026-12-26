@@ -397,7 +397,6 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn("internetOptimizerRecommendation", optimizer_page)
         self.assertNotIn("optimizer-guidance-list", optimizer_page)
         self.assertNotIn("applyInternetDnsRecommendation", html)
-        self.assertIn("def optimize", inspect.getsource(app.Api._run_internet_optimizer_worker) if "def optimize" in inspect.getsource(app.Api._run_internet_optimizer_worker) else "def _run_internet_optimizer_worker")
         worker_source = inspect.getsource(app.Api._run_internet_optimizer_worker)
         self.assertIn('"action": "optimize"', worker_source)
         self.assertIn("metric_snapshot(verified)", worker_source)
@@ -467,7 +466,9 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["id"], "cs2_qos")
         script = runner.call_args.args[0][-1]
         self.assertIn("New-NetQosPolicy", script)
-        self.assertIn("Set-NetQosPolicy", script) if "Set-NetQosPolicy" in script else self.assertIn("Get-NetQosPolicy", script)
+        self.assertIn("New-NetQosPolicy", script)
+        self.assertIn("Get-NetQosPolicy", script)
+        self.assertIn("PolicyStore PersistentStore", script)
 
     def test_restore_optimizer_dns_fails_closed_when_network_type_cannot_be_verified(self):
         import subprocess
