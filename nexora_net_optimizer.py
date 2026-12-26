@@ -2031,7 +2031,7 @@ HTML_UI = r"""<!DOCTYPE html>
     box-shadow: none !important;
   }
 
-  /* NEXORA 1.4.0 — evidence-based Internet optimization workspace */
+  /* NEXORA 1.5.0 — automatic Internet optimization and verification */
   .optimizer-page { gap:15px; align-content:start; }
   .optimizer-hero {
     position:relative; overflow:hidden; min-height:190px; padding:24px 27px;
@@ -3262,7 +3262,7 @@ HTML_UI = r"""<!DOCTYPE html>
   let internetOptimizerRenderedAt = null;
 
   function optimizerCleanText(value) {
-    return String(value === null || value === undefined ? "" : value).trim().replace(/[.。]+$/u, "");
+    return String(value === null || value === undefined ? "" : value).trim().replace(/[.۔。]+$/u, "");
   }
 
   function optimizerText(value, suffix = "") {
