@@ -21,6 +21,7 @@ import tempfile
 import zlib
 import shutil
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from email.message import EmailMessage
@@ -57,7 +58,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -532,8 +533,8 @@ HTML_UI = r"""<!DOCTYPE html>
   .about-grid .stat-tile {display:grid;gap:8px;}
   .about-grid span {font-size:11px;color:var(--muted);}
   .about-note {font-size:11px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;}
-  .custom-titlebar {position:fixed;top:0;left:0;right:0;z-index:1000;height:42px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 8px;background:linear-gradient(90deg,#090a0d,#17130a,#090a0d);border-bottom:1px solid rgba(250,204,21,.24);color:#f8e6a0;-webkit-app-region:drag;user-select:none;}
-  .custom-titlebar .window-actions {display:flex;gap:6px;-webkit-app-region:no-drag;}
+  .custom-titlebar {position:fixed;top:0;left:0;right:0;z-index:1000;height:42px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 8px;background:linear-gradient(90deg,#090a0d,#17130a,#090a0d);border-bottom:1px solid rgba(250,204,21,.24);color:#f8e6a0;user-select:none;}
+  .custom-titlebar .window-actions {display:flex;gap:6px;}
   .window-action {width:34px;height:28px;border:1px solid rgba(250,204,21,.12);border-radius:7px;background:rgba(255,255,255,.045);color:#f5d56b;cursor:pointer;font-size:15px;}
   .window-action:hover {background:rgba(250,204,21,.16);}
   .window-action.close:hover {background:#9f2525;color:#fff;border-color:#c44;}
@@ -951,8 +952,10 @@ HTML_UI = r"""<!DOCTYPE html>
 
   /* Keep the native RTL dashboard while placing window controls on the right. */
   .custom-titlebar { direction: ltr !important; flex-direction: row !important; }
-  .custom-titlebar .titlebar-brand { direction: ltr; margin-right: auto; }
+  .custom-titlebar .titlebar-brand { direction: ltr; }
   .custom-titlebar .window-actions { direction: ltr; margin-left: auto; }
+  .titlebar-drag-space { flex: 1; min-width: 16px; height: 100%; cursor: move; }
+  .custom-titlebar .titlebar-brand.pywebview-drag-region { cursor: move; }
   /* v1.1.1 visual polish: full-bleed authentic game art and instant image visibility. */
   .hero-banner { height: 248px !important; }
   .hero-banner img { width: 100% !important; height: 100% !important; object-fit: cover !important; object-position: center 42% !important; padding: 0 !important; background: #080b11 !important; opacity: .96 !important; }
@@ -998,7 +1001,8 @@ HTML_UI = r"""<!DOCTYPE html>
 <body>
   <div id="toast" class="toast"></div>
   <div class="custom-titlebar">
-    <div class="titlebar-brand"><img id="titlebarLogo" alt=""> NEXORA PRO</div>
+    <div class="titlebar-brand pywebview-drag-region"><img id="titlebarLogo" alt=""> NEXORA PRO</div>
+    <div class="titlebar-drag-space pywebview-drag-region" aria-hidden="true"></div>
     <div class="window-actions">
       <button class="window-action minimize" title="کمینه‌سازی" aria-label="کمینه‌سازی" onclick="window.pywebview.api.minimize_window()">−</button>
       <button class="window-action maximize" id="maximizeWindowBtn" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی" onclick="toggleWindowMaximize()"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg></button>
@@ -1555,8 +1559,9 @@ HTML_UI = r"""<!DOCTYPE html>
     try {
       const result = await window.pywebview.api.check_for_updates();
       if (!result.ok) {
-        status.textContent = result.msg;
-        if (!silent) notify(result.msg, true);
+        if (silent) updateChecked = false;
+        status.textContent = result.msg || "سرویس انتشار پاسخ معتبری نداد";
+        if (!silent) notify(status.textContent, true);
         return;
       }
       if (result.is_update) {
@@ -1568,8 +1573,10 @@ HTML_UI = r"""<!DOCTYPE html>
         if (!silent) notify("آخرین نسخه نصب شده است");
       }
     } catch (e) {
-      status.textContent = "بررسی به‌روزرسانی انجام نشد؛ اتصال اینترنت را بررسی کنید";
-      if (!silent) notify("ارتباط با سرویس به‌روزرسانی برقرار نشد", true);
+      if (silent) updateChecked = false;
+      const detail = (e && e.message) ? String(e.message).slice(0, 100) : "";
+      status.textContent = detail ? ("پاسخ سرویس به‌روزرسانی دریافت نشد: " + detail) : "ارتباط با سرویس انتشار برقرار نشد؛ چند لحظه بعد دوباره تلاش کنید";
+      if (!silent) notify("بررسی نسخه جدید ناموفق بود؛ جزئیات در بخش به‌روزرسانی نمایش داده شده است", true);
     } finally {
       btn.disabled = false;
     }
@@ -1836,16 +1843,73 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             logging.exception("Network diagnostics failed")
             return {"ok": False, "msg": f"عیب‌یابی شبکه ناموفق بود ({type(exc).__name__})"}
 
-    def _latest_release(self):
+    def _latest_release_from_api(self):
         request = urllib.request.Request(
             GITHUB_RELEASES_API,
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "NexoraPro-Updater"},
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "NexoraPro-Updater/1.2",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
         )
-        with urllib.request.urlopen(request, timeout=10) as response:
-            release = json.loads(response.read().decode("utf-8"))
+        with urllib.request.urlopen(request, timeout=6) as response:
+            payload = response.read(1024 * 1024 + 1)
+        if len(payload) > 1024 * 1024:
+            raise ValueError("پاسخ سرویس انتشار بیش از حد بزرگ است")
+        release = json.loads(payload.decode("utf-8"))
         if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
-            raise ValueError("No stable release is available")
+            raise ValueError("نسخه پایدار معتبری در مخزن پیدا نشد")
         return release
+
+    def _latest_release_from_web(self):
+        """Fallback to GitHub's public latest-release redirect when the REST API is unavailable."""
+        latest_url = f"https://github.com/{GITHUB_REPO}/releases/latest"
+        request = urllib.request.Request(
+            latest_url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; NexoraPro-Updater/1.2)"},
+        )
+        with urllib.request.urlopen(request, timeout=6) as response:
+            final_url = response.geturl()
+            page = response.read(256 * 1024).decode("utf-8", errors="replace")
+
+        match = re.search(r"/releases/tag/([A-Za-z0-9._-]+)", final_url)
+        if not match:
+            match = re.search(r"/releases/tag/([A-Za-z0-9._-]+)", page)
+        if not match:
+            raise ValueError("نشانی آخرین نسخه از صفحه انتشار گیت‌هاب دریافت نشد")
+
+        tag = urllib.parse.unquote(match.group(1))
+        if not re.fullmatch(r"v?[0-9]+(?:\.[0-9]+){1,3}", tag, re.IGNORECASE):
+            raise ValueError("برچسب نسخه دریافتی معتبر نیست")
+
+        base = f"https://github.com/{GITHUB_REPO}/releases/download/{urllib.parse.quote(tag, safe='')}"
+        # Asset sizes are read from the download response later. Avoid extra HEAD
+        # requests because some networks/CDNs reject them although GET works.
+        assets = [
+            {"name": name, "browser_download_url": f"{base}/{name}", "size": 0}
+            for name in ("NexoraPro.exe", "NexoraPro.exe.sha256")
+        ]
+        return {
+            "tag_name": tag,
+            "draft": False,
+            "prerelease": False,
+            "html_url": final_url,
+            "body": "",
+            "assets": assets,
+        }
+
+    def _latest_release(self):
+        try:
+            return self._latest_release_from_api()
+        except Exception as api_error:
+            logging.warning("GitHub releases API failed; trying public release page: %s", api_error)
+        try:
+            return self._latest_release_from_web()
+        except Exception as web_error:
+            logging.exception("Both GitHub release metadata endpoints failed")
+            raise RuntimeError(
+                f"دسترسی به سرویس انتشار گیت‌هاب برقرار نشد ({type(web_error).__name__})"
+            ) from web_error
 
     def check_for_updates(self):
         try:
@@ -1873,7 +1937,7 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             return {"ok": False, "msg": "مخزن هنوز نسخه منتشرشده ندارد یا سرویس GitHub در دسترس نیست"}
         except Exception as exc:
             logging.exception("Update check failed")
-            return {"ok": False, "msg": f"بررسی نسخه ناموفق بود ({type(exc).__name__})"}
+            return {"ok": False, "msg": f"بررسی نسخه ناموفق بود: {exc}"}
 
     def download_update(self):
         with UPDATE_LOCK:
@@ -1956,6 +2020,10 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             digest_calc = hashlib.sha256()
             downloaded = 0
             with urllib.request.urlopen(urllib.request.Request(app_url, headers=headers), timeout=90) as response:
+                if not total:
+                    total = int(response.headers.get("Content-Length") or 0)
+                    _set_update_progress(total=total, downloaded=0, state="downloading",
+                                         message="در حال دانلود نسخه جدید…", version=version)
                 with partial_path.open("wb") as output:
                     while True:
                         chunk = response.read(128 * 1024)
@@ -2022,7 +2090,7 @@ try {{
                     except OSError:
                         pass
             _set_update_progress(state="failed", percent=0,
-                                 message=f"به‌روزرسانی انجام نشد ({type(exc).__name__})",
+                                 message=f"به‌روزرسانی انجام نشد: {exc}",
                                  version=UPDATE_PROGRESS.get("version", ""))
 
     def scan_game(self, key):
@@ -2200,7 +2268,7 @@ def main():
         return
     init_db()
     api = Api()
-    window = webview.create_window(title, html=build_startup_html(api), js_api=api, width=1360, height=900, min_size=(1080, 740), resizable=True, frameless=True)
+    window = webview.create_window(title, html=build_startup_html(api), js_api=api, width=1360, height=900, min_size=(1080, 740), resizable=True, frameless=True, easy_drag=False)
     api.window = window
     window.events.shown += lambda: apply_windows_icon(title)
     window.events.closing += api.handle_window_closing

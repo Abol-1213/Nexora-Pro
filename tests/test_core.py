@@ -30,11 +30,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.1",
+            "tag_name": "v1.2.2",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.1",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.2",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -308,17 +308,17 @@ class CoreTests(unittest.TestCase):
     def test_equal_installed_and_latest_versions_do_not_show_update(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.2.0",
+            "tag_name": "v1.2.1",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.0",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.1",
         }
-        with patch.object(app, "APP_VERSION", "1.2.0"), patch.object(app.Api, "_latest_release", return_value=release):
+        with patch.object(app, "APP_VERSION", "1.2.1"), patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
         self.assertTrue(result["ok"])
-        self.assertEqual(result["current_version"], "1.2.0")
-        self.assertEqual(result["latest_version"], "1.2.0")
+        self.assertEqual(result["current_version"], "1.2.1")
+        self.assertEqual(result["latest_version"], "1.2.1")
         self.assertFalse(result["is_update"])
 
     def test_initial_state_does_not_transfer_large_image_data_uris(self):
@@ -335,8 +335,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.0', html)
-        self.assertIn('id="aboutVersion">1.2.0', html)
+        self.assertIn('id="currentVersion">1.2.1', html)
+        self.assertIn('id="aboutVersion">1.2.1', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
@@ -420,6 +420,57 @@ class CoreTests(unittest.TestCase):
         for method in ("signup", "resend_otp", "verify_otp", "login", "activate_vip"):
             self.assertFalse(hasattr(app.Api, method))
 
+
+    def test_release_lookup_falls_back_when_github_api_is_unavailable(self):
+        api = object.__new__(app.Api)
+        release = {
+            "tag_name": "v1.2.2",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.2",
+        }
+        with patch.object(app.Api, "_latest_release_from_api", side_effect=app.urllib.error.URLError("API unavailable")):
+            with patch.object(app.Api, "_latest_release_from_web", return_value=release) as fallback:
+                result = api._latest_release()
+        self.assertEqual(result["tag_name"], "v1.2.2")
+        fallback.assert_called_once()
+
+    def test_frameless_window_uses_explicit_native_drag_region(self):
+        html = app.HTML_UI
+        self.assertIn('titlebar-brand pywebview-drag-region', html)
+        self.assertIn('titlebar-drag-space pywebview-drag-region', html)
+        self.assertNotIn('-webkit-app-region:drag', html)
+        self.assertIn('easy_drag=False', inspect.getsource(app.main))
+
+    def test_update_check_reports_github_failure_without_blaming_local_internet(self):
+        api = object.__new__(app.Api)
+        with patch.object(app.Api, "_latest_release", side_effect=RuntimeError("GitHub inaccessible")):
+            result = api.check_for_updates()
+        self.assertFalse(result["ok"])
+        self.assertIn("RuntimeError", result["msg"])
+
+
+    def test_release_page_fallback_extracts_semver_tag_and_builds_asset_urls(self):
+        api = object.__new__(app.Api)
+
+        class FakeResponse:
+            headers = {}
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def geturl(self):
+                return "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.2"
+            def read(self, size=-1):
+                return b"release page"
+
+        with patch.object(app.urllib.request, "urlopen", return_value=FakeResponse()):
+            release = api._latest_release_from_web()
+        self.assertEqual(release["tag_name"], "v1.2.2")
+        names = {asset["name"] for asset in release["assets"]}
+        self.assertEqual(names, {"NexoraPro.exe", "NexoraPro.exe.sha256"})
+        self.assertTrue(all(asset["browser_download_url"].endswith(asset["name"]) for asset in release["assets"]))
 
 
 if __name__ == "__main__":
