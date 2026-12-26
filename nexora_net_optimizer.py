@@ -953,6 +953,13 @@ HTML_UI = r"""<!DOCTYPE html>
     .settings-update-content { grid-template-columns: 1fr; }
   }
 
+  /* Performance profile: retain the dark/gold visual language with cheaper composition. */
+  .sidebar, .top, .card { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  .hero-backdrop { filter: none !important; opacity: .20 !important; transform: none !important; }
+  .conn-dot, .scan-bar, .scan-bar::after, .radar::after, .page { animation: none !important; }
+  .hero-banner, .toast, .games-menu { box-shadow: 0 8px 20px rgba(0,0,0,.24) !important; }
+  .logo-img, .nav-icon, .vip-emblem { box-shadow: none !important; }
+  *, *::before, *::after { scroll-behavior: auto !important; }
 </style>
 </head>
 <body>
