@@ -64,7 +64,7 @@ def _metric_template(target: str, sent: int) -> dict:
     }
 
 
-def parse_ping_result(output: str, target: str = "", sent: int = 12) -> dict:
+def parse_ping_result(output: str, target: str = "", sent: int = 20) -> dict:
     """Parse Windows ping output across common English/German/French/Spanish locales."""
     text = str(output or "")
     times = []
@@ -173,7 +173,7 @@ class InternetOptimizer:
     def _run_command(self, command, timeout=12):
         return self.command_runner(command, timeout=timeout)
 
-    def _ping(self, target: str, count: int = 12, timeout_ms: int = 850) -> dict:
+    def _ping(self, target: str, count: int = 20, timeout_ms: int = 850) -> dict:
         try:
             completed = self._run_command(
                 ["ping", "-n", str(count), "-w", str(timeout_ms), "-4", str(target)],
@@ -261,28 +261,56 @@ class InternetOptimizer:
         }
 
     @staticmethod
-    def _probe_tcp(address: str, port: int = 443, timeout: float = 2.0) -> dict:
-        started = time.perf_counter()
-        try:
-            with socket.create_connection((str(address), int(port)), timeout=timeout):
-                elapsed = (time.perf_counter() - started) * 1000.0
-            return {"host": str(address), "port": int(port), "reachable": True, "latency_ms": round(elapsed, 1)}
-        except OSError as exc:
-            return {"host": str(address), "port": int(port), "reachable": False, "latency_ms": None, "error": type(exc).__name__}
+    def _probe_tcp(address: str, port: int = 443, timeout: float = 2.0, attempts: int = 3) -> dict:
+        samples = []
+        failures = 0
+        errors = []
+        total_attempts = max(1, min(5, int(attempts)))
+        for attempt in range(total_attempts):
+            started = time.perf_counter()
+            try:
+                with socket.create_connection((str(address), int(port)), timeout=timeout):
+                    samples.append((time.perf_counter() - started) * 1000.0)
+            except OSError as exc:
+                failures += 1
+                errors.append(type(exc).__name__)
+            if attempt + 1 < total_attempts:
+                time.sleep(0.12)
+        avg = round(statistics.mean(samples), 1) if samples else None
+        jitter = round(statistics.mean(abs(b - a) for a, b in zip(samples, samples[1:])), 1) if len(samples) > 1 else None
+        return {
+            "host": str(address), "port": int(port),
+            "reachable": len(samples) >= 1, "latency_ms": avg,
+            "jitter_ms": jitter, "attempts": total_attempts, "failures": failures,
+            "loss_pct": round(failures * 100.0 / total_attempts, 1),
+            "samples": [round(value, 1) for value in samples],
+            "error": errors[0] if errors and not samples else "",
+        }
 
     def _read_wifi_info(self) -> dict:
         try:
             result = self._run_command(["netsh", "wlan", "show", "interfaces"], timeout=5)
             output = (getattr(result, "stdout", "") or "") + "\n" + (getattr(result, "stderr", "") or "")
-            signal_match = re.search(r"^\s*(?:Signal|Signalstärke)\s*:\s*(\d+)\s*%", output, re.IGNORECASE | re.MULTILINE)
-            channel_match = re.search(r"^\s*(?:Channel|Kanal)\s*:\s*(\d+)\s*$", output, re.IGNORECASE | re.MULTILINE)
-            radio_match = re.search(r"^\s*(?:Radio type|Funktyp|Typ de radio)\s*:\s*(.+?)\s*$", output, re.IGNORECASE | re.MULTILINE)
+            signal_match = re.search(
+                r"^\s*(?:Signal|Signalstärke|Signal strength|Strength|قدرت سیگنال|سیگنال)\s*:\s*(\d+)\s*%",
+                output, re.IGNORECASE | re.MULTILINE,
+            )
+            channel_match = re.search(
+                r"^\s*(?:Channel|Kanal|کانال)\s*:\s*(\d+)\s*$",
+                output, re.IGNORECASE | re.MULTILINE,
+            )
+            radio_match = re.search(
+                r"^\s*(?:Radio type|Funktyp|Typ de radio|نوع رادیو|نوع شبکه بی‌سیم)\s*:\s*(.+?)\s*$",
+                output, re.IGNORECASE | re.MULTILINE,
+            )
             signal = int(signal_match.group(1)) if signal_match else None
+            channel = int(channel_match.group(1)) if channel_match else None
+            radio = radio_match.group(1).strip() if radio_match else ""
             return {
-                "available": signal is not None,
+                "available": signal is not None or channel is not None or bool(radio),
                 "signal_pct": signal,
-                "channel": int(channel_match.group(1)) if channel_match else None,
-                "radio_type": radio_match.group(1).strip() if radio_match else "",
+                "channel": channel,
+                "radio_type": radio,
             }
         except (OSError, subprocess.SubprocessError, ValueError):
             return {"available": False, "signal_pct": None, "channel": None, "radio_type": ""}
@@ -439,7 +467,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
                 recommendations.append("درایور کارت شبکه و کابل/اتصال آن را بررسی کنید؛ اگر خطاها تکرار می‌شوند، نسخهٔ رسمی درایور سازنده را نصب کنید.")
 
         valid_public = [row for row in public_metrics if row.get("status") in ("ok", "degraded", "reply_without_samples")]
-        loss_rows = [row for row in valid_public if float(row.get("loss_pct", 0)) >= 8.0]
+        loss_rows = [row for row in valid_public if float(row.get("loss_pct", 0)) >= 10.0]
         elevated_rows = [row for row in valid_public if row.get("avg_ms") is not None and float(row["avg_ms"]) >= 80.0]
         jitter_rows = [
             row for row in valid_public
@@ -470,14 +498,27 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
             recommendations.append("اتصال را با یک وب‌سایت یا شبکهٔ دیگر مقایسه کنید؛ اگر فقط این برنامه مقصدها را نمی‌بیند، فایروال یا محدودیت شبکه را بررسی کنید.")
         elif len(loss_rows) >= 2 and not gateway_degraded:
             mean_loss = round(statistics.mean(float(row["loss_pct"]) for row in loss_rows), 1)
-            findings.append({
-                "id": "upstream_packet_loss",
-                "severity": "critical" if mean_loss >= 15 else "warning",
-                "title": "احتمال افت بسته در مسیر اینترنت",
-                "detail": f"در {len(loss_rows)} مقصد مستقل، افت پاسخ ICMP مشاهده شد (میانگین این مقصدها {mean_loss}% ). Gateway محلی هم‌زمان مشکل واضحی نشان نداد؛ مسیر WAN، مودم یا ISP باید بررسی شود.",
-                "action": "upstream",
-            })
-            recommendations.append("در زمان بروز مشکل، دانلود/آپلودهای هم‌زمان را متوقف و تست را تکرار کنید؛ اگر Packet Loss در چند مقصد همچنان وجود داشت، خروجی این گزارش را برای ISP ارسال کنید.")
+            tcp_with_attempts = [item for item in tcp_checks if int(item.get("attempts") or 0) > 0]
+            tcp_clean = bool(tcp_with_attempts) and all(
+                int(item.get("failures") or 0) == 0 for item in tcp_with_attempts
+            )
+            if tcp_clean:
+                findings.append({
+                    "id": "icmp_loss_unconfirmed",
+                    "severity": "info",
+                    "title": "افت پاسخ ICMP در ترافیک عادی تأیید نشد",
+                    "detail": f"در آزمون ICMP میانگین {mean_loss}% پاسخ از دست رفت، اما اتصال‌های تکراری TCP/443 در مقصدهای بررسی‌شده بدون شکست برقرار شدند؛ افت بسته برای ترافیک برنامه هنوز تأیید نشده است",
+                    "action": "",
+                })
+            else:
+                findings.append({
+                    "id": "upstream_packet_loss",
+                    "severity": "critical" if mean_loss >= 20 else "warning",
+                    "title": "افت بسته در مسیر اینترنت مشاهده شد",
+                    "detail": f"در {len(loss_rows)} مقصد مستقل، میانگین {mean_loss}% پاسخ ICMP از دست رفت و آزمون‌های TCP نیز کاملاً پایدار نبودند؛ اختلال در مسیر WAN یا ISP محتمل است",
+                    "action": "upstream",
+                })
+                recommendations.append("این افت پاسخ در آزمون‌های مستقل تکرار شد؛ گزارش سنجش را برای بررسی مسیر WAN به اپراتور اینترنت ارائه کنید")
         elif len(jitter_rows) >= 2 and not gateway_degraded:
             median_jitter = round(statistics.median(float(row["jitter_ms"]) for row in jitter_rows), 1)
             findings.append({
@@ -621,7 +662,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         ping_results = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
             futures = {
-                executor.submit(self.ping_runner, ip, 12, 850): (key, name, ip)
+                executor.submit(self.ping_runner, ip, 20, 850): (key, name, ip)
                 for key, (name, ip) in ping_jobs.items()
             }
             total = len(futures)
@@ -632,11 +673,11 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
                     metric = future.result()
                 except Exception as exc:
                     logging.exception("Ping worker failed for %s", ip)
-                    metric = _metric_template(ip, 12)
+                    metric = _metric_template(ip, 20)
                     metric["error"] = type(exc).__name__
                     metric["status"] = "error"
                 metric.setdefault("target", ip)
-                metric.setdefault("sent", 12)
+                metric.setdefault("sent", 20)
                 metric.setdefault("received", 0)
                 metric.setdefault("loss_pct", 100.0)
                 metric.setdefault("avg_ms", None)
@@ -658,14 +699,13 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         public_metrics = [ping_results[target["ip"]] for target in targets if target["ip"] in ping_results]
 
         self._progress("reachability", 52, "در حال تفکیک محدودیت ICMP از قطع واقعی مسیر")
+        # Always measure TCP as a second transport signal, including when ICMP replies exist.
         tcp_targets = []
-        valid_icmp_statuses = ("ok", "degraded", "reply_without_samples")
-        if public_metrics and all(row.get("status") not in valid_icmp_statuses for row in public_metrics):
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
-                tcp_targets = list(executor.map(
-                    lambda target: self.tcp_probe(target["ip"], target["port"]),
-                    targets[:2],
-                ))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            tcp_targets = list(executor.map(
+                lambda target: self.tcp_probe(target["ip"], target["port"]),
+                (targets[0], targets[-1]),
+            ))
 
         self._progress("dns", 64, "در حال ارسال پرس‌وجوی واقعی به DNSهای تنظیم‌شده")
         configured_dns_metrics = []
@@ -768,5 +808,4 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
             "recommendations": recommendations,
             "duration_sec": round(time.time() - started, 1),
             "measured_at": int(time.time()),
-            "measurement_note": "آزمون ICMP به مقصدهای عمومی، کیفیت مسیر بازی را به‌تنهایی مشخص نمی‌کند؛ محدودیت ICMP نیز از Packet Loss واقعی تفکیک شده است.",
         }
