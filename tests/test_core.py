@@ -128,9 +128,9 @@ class CoreTests(unittest.TestCase):
                        'networkGateway', 'networkDns', 'flushDnsCache',
                        'runNetworkDiagnostics', 'checkUpdateBtn'):
             self.assertIn(marker, html)
-        self.assertIn('def network_overview(self):', inspect.getsource(app.Api))
-        self.assertIn('def run_network_diagnostics(self):', inspect.getsource(app.Api))
-        self.assertIn('def flush_dns_cache(self):', inspect.getsource(app.Api))
+        self.assertIn('def network_overview(self):', inspect.getsource(app.Api.network_overview))
+        self.assertIn('def run_network_diagnostics(self):', inspect.getsource(app.Api.run_network_diagnostics))
+        self.assertIn('def flush_dns_cache(self):', inspect.getsource(app.Api.flush_dns_cache))
 
     def test_home_dashboard_has_no_vip_promotion_panel(self):
         html = app.HTML_UI
