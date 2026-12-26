@@ -73,6 +73,11 @@ class CoreTests(unittest.TestCase):
         self.assertGreater(download_pos, settings_pos)
         self.assertNotIn('id="checkUpdateBtn"', html[games_pos:settings_pos])
 
+    def test_auto_updater_restarts_onefile_app_with_fresh_environment(self):
+        import inspect
+        updater_source = inspect.getsource(app.Api._download_update_worker)
+        self.assertIn("$env:PYINSTALLER_RESET_ENVIRONMENT = '1'", updater_source)
+
     def test_game_art_mapping_prefers_raster_covers_with_svg_fallback(self):
         import inspect
         art_function = inspect.getsource(app.get_game_art_uri)
