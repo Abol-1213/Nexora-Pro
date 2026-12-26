@@ -4883,6 +4883,11 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
                 downloaded = self._download_update_with_schannel(
                     app_url, headers, partial_path, total, version,
                 )
+                # curl streams the file to disk, so rebuild the digest from the
+                # completed file; the Python streaming hasher is not populated.
+                with partial_path.open("rb") as downloaded_file:
+                    for chunk in iter(lambda: downloaded_file.read(1024 * 1024), b""):
+                        digest_calc.update(chunk)
 
             if total and downloaded != total:
                 raise ValueError("حجم فایل دانلودشده با حجم اعلام‌شده مطابقت ندارد")
