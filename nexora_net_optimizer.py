@@ -2578,11 +2578,7 @@ class Api:
 
         self._connection_stop.set()
         self._connection_refresh_requested.set()
-        if self.tray_icon:
-            try:
-                self.tray_icon.stop()
-            except Exception:
-                logging.exception("Could not stop the system tray icon")
+        # The main thread stops and joins the tray worker in shutdown() after webview.start returns.
         return True
 
     def game_art_fallback(self, key):
