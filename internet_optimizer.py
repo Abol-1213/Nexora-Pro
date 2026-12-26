@@ -479,14 +479,6 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
                 "action": "upstream",
             })
             recommendations.append("برای بررسی نوسان، دانلود و آپلود هم‌زمان و همگام‌سازی ابری را موقتاً متوقف و اسکن را تکرار کنید؛ نتیجه را با اتصال کابلی مقایسه کنید. DNS معمولاً Jitter مسیر را برطرف نمی‌کند.")
-        elif len(loss_rows) == 1:
-            findings.append({
-                "id": "single_route_loss",
-                "severity": "info",
-                "title": "افت پاسخ در یک مقصد دیده شد",
-                "detail": "فقط یک مقصد عمومی پاسخ ناقص داد؛ ممکن است محدودیت ICMP یا مشکل همان مسیر باشد. برای تأیید، تست را در زمان دیگری تکرار کنید.",
-                "action": "",
-            })
         elif len(elevated_rows) >= 2 and not gateway_degraded:
             median_latency = round(statistics.median(float(row["avg_ms"]) for row in elevated_rows), 1)
             findings.append({
@@ -497,6 +489,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
                 "action": "upstream",
             })
             recommendations.append("مسیر‌دهی ISP، بار مودم و مصرف هم‌زمان پهنای باند را بررسی کنید. تغییر DNS به‌تنهایی پینگِ یک اتصال فعال را پایین نمی‌آورد.")
+        elif len(loss_rows) == 1:
             findings.append({
                 "id": "single_route_loss",
                 "severity": "info",
