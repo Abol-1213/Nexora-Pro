@@ -335,8 +335,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.1', html)
-        self.assertIn('id="aboutVersion">1.2.1', html)
+        self.assertIn('id="currentVersion">1.2.2', html)
+        self.assertIn('id="aboutVersion">1.2.2', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
@@ -395,11 +395,15 @@ class CoreTests(unittest.TestCase):
         self.assertIn("خروج کامل", tray_source)
         self.assertIn("icon.run", tray_source)
 
-    def test_valorant_hero_uses_full_contain_fit_without_cutting_character(self):
+    def test_valorant_art_fix_preserves_the_original_hero_dimensions_and_cover_layout(self):
         html = app.HTML_UI
         self.assertIn('heroBanner.classList.toggle("valorant-mode", key === "valorant")', html)
-        self.assertIn('.hero-banner.valorant-mode #gameHeroImg { object-fit:contain', html)
-        self.assertIn('.hero-banner.valorant-mode .hero-backdrop { display:block', html)
+        self.assertIn('.hero-banner { height: 248px !important; }', html)
+        self.assertIn('.hero-banner.valorant-mode #gameHeroImg { object-fit:cover !important;', html)
+        self.assertIn('object-position:center 34% !important;', html)
+        self.assertIn('.hero-banner.valorant-mode .hero-backdrop { display:none !important; }', html)
+        self.assertNotIn('.hero-banner.valorant-mode { height:', html)
+        self.assertNotIn('height:clamp(310px,34vw,430px)', html)
 
     def test_hero_metadata_remains_readable_over_light_artwork(self):
         self.assertIn('class="hero-meta-card"', app.HTML_UI)

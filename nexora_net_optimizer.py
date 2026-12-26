@@ -58,7 +58,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -992,9 +992,9 @@ HTML_UI = r"""<!DOCTYPE html>
   .settings-heading .settings-description { color:#aab4c4; }
   .hero-meta-card { direction:rtl; text-align:right !important; display:grid; gap:7px; min-width:190px; padding:13px 16px; border-radius:13px; color:#f8fafc !important; font-size:12px; font-weight:750; line-height:1.8; background:linear-gradient(145deg,rgba(5,8,14,.91),rgba(8,12,20,.78)); border:1px solid rgba(255,218,133,.4); box-shadow:0 10px 28px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08); text-shadow:0 1px 3px #000; backdrop-filter:blur(8px); }
   .hero-meta-card b { color:#ffe08a !important; font-size:13px; }
-  .hero-banner.valorant-mode { height:clamp(310px,34vw,430px) !important; background:radial-gradient(ellipse at center,rgba(80,73,132,.3),#070910 76%); }
-  .hero-banner.valorant-mode .hero-backdrop { display:block !important; opacity:.72 !important; filter:blur(22px) brightness(.42) saturate(.9) !important; background-position:center 25% !important; background-size:cover !important; }
-  .hero-banner.valorant-mode #gameHeroImg { object-fit:contain !important; object-position:center center !important; width:100% !important; height:100% !important; padding:5px !important; background:transparent !important; }
+  /* VALORANT art framing only: keep the exact same 248px hero size and cover behavior as every other game. */
+  .hero-banner.valorant-mode #gameHeroImg { object-fit:cover !important; object-position:center 34% !important; width:100% !important; height:100% !important; padding:0 !important; background:#080b11 !important; }
+  .hero-banner.valorant-mode .hero-backdrop { display:none !important; }
 
 </style>
 </head>
