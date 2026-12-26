@@ -539,7 +539,7 @@ def _handle_dns_worker_payload(payload: bytes, client_pid: int, parent_pid: int)
         if not isinstance(request, dict):
             raise ValueError("DNS request must be a JSON object")
         action = str(request.get("action", "")).strip().lower()
-        if action not in ("connect", "reset", "flush", "optimize"):
+        if action not in ("connect", "reset", "flush", "optimize", "restore_optimizer_dns"):
             return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
         return _execute_dns_action(request)
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
@@ -887,6 +887,80 @@ def _execute_dns_action(request: dict) -> dict:
             detail = (flush.stderr or flush.stdout or "").strip()
             logging.warning("DNS cache flush returned %s: %s", flush.returncode, detail)
             return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ سرویس DNS Client ویندوز را بررسی کنید"}
+
+        if action == "restore_optimizer_dns":
+            if not adapter or len(adapter) > 128 or any(ord(char) < 32 or ord(char) == 127 for char in adapter):
+                return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
+            backup_path = Path(USER_DATA_DIR) / "internet_optimizer_dns_backup.json"
+            if not backup_path.is_file():
+                return {"ok": False, "msg": "نسخه پشتیبان DNS برای این کارت شبکه پیدا نشد"}
+            try:
+                backup = json.loads(backup_path.read_text(encoding="utf-8"))
+                saved = (backup.get("adapters") or {}).get(adapter)
+            except (OSError, ValueError, json.JSONDecodeError):
+                logging.exception("Could not read the automatic DNS backup")
+                return {"ok": False, "msg": "خواندن نسخه پشتیبان DNS ناموفق بود"}
+            if not isinstance(saved, dict):
+                return {"ok": False, "msg": "نسخه پشتیبان DNS برای این کارت شبکه وجود ندارد"}
+
+            check_script = f"""
+$ErrorActionPreference = 'Stop'
+$name = '{adapter.replace("'", "''")}'
+$category = Get-NetConnectionProfile -InterfaceAlias $name -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($category -and [string]$category.NetworkCategory -eq 'DomainAuthenticated') {{
+  [pscustomobject]@{{ domain = $true }} | ConvertTo-Json -Compress
+}} else {{
+  [pscustomobject]@{{ domain = $false }} | ConvertTo-Json -Compress
+}}
+"""
+            try:
+                check = run_hidden(["powershell", "-NoProfile", "-NonInteractive", "-Command", check_script], timeout=8)
+                if check.returncode == 0 and check.stdout.strip():
+                    state = json.loads(check.stdout.strip())
+                    if state.get("domain"):
+                        return {"ok": False, "msg": "این اتصال اکنون به دامنه سازمانی متصل است؛ برای حفظ دسترسی سازمانی DNS بازگردانی نشد"}
+            except Exception:
+                logging.exception("Could not validate the current network category before DNS restore")
+
+            servers = []
+            for value in (saved.get("servers") or []):
+                try:
+                    parsed = ipaddress.ip_address(str(value).strip())
+                    if parsed.version == 4:
+                        servers.append(str(parsed))
+                except ValueError:
+                    continue
+            if str(saved.get("dhcp") or "").lower() == "enabled" or not servers:
+                restored = run_hidden(
+                    ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "dhcp"],
+                    timeout=10,
+                )
+            else:
+                restored = run_hidden(
+                    ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "static", servers[0]],
+                    timeout=10,
+                )
+                if restored.returncode == 0:
+                    for index, address in enumerate(servers[1:], start=2):
+                        added = run_hidden(
+                            ["netsh", "interface", "ip", "add", "dns", f"name={adapter}", address, f"index={index}"],
+                            timeout=8,
+                        )
+                        if added.returncode != 0:
+                            return {"ok": False, "msg": "بازگردانی DNS کامل نشد؛ نسخه پشتیبان نگه داشته شد"}
+            if restored.returncode != 0:
+                return {"ok": False, "msg": "بازگردانی DNS قبلی ناموفق بود؛ نسخه پشتیبان نگه داشته شد"}
+            run_hidden(["ipconfig", "/flushdns"], timeout=5)
+            adapters = backup.get("adapters") or {}
+            adapters.pop(adapter, None)
+            backup["adapters"] = adapters
+            try:
+                temporary_backup = backup_path.with_suffix(".tmp")
+                temporary_backup.write_text(json.dumps(backup, ensure_ascii=False), encoding="utf-8")
+                os.replace(temporary_backup, backup_path)
+            except OSError:
+                logging.exception("Could not remove the restored DNS backup entry")
+            return {"ok": True, "msg": "DNS قبلی با موفقیت بازگردانی شد"}
 
         if action == "optimize":
             if not adapter or len(adapter) > 128 or any(ord(char) < 32 or ord(char) == 127 for char in adapter):
@@ -4207,6 +4281,18 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             self._internet_optimizer_cancel.set()
             self._internet_optimizer_state["message"] = "درخواست توقف ثبت شد…"
         return {"ok": True, "msg": "درخواست توقف تحلیل ثبت شد"}
+
+    def restore_optimizer_dns(self):
+        """Restore the adapter DNS settings captured before an automatic DNS repair."""
+        if sys.platform != "win32":
+            return {"ok": False, "msg": "بازگردانی DNS فقط در ویندوز در دسترس است"}
+        if not self._adapter_ready.wait(timeout=2.5):
+            return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است"}
+        request = {"action": "restore_optimizer_dns", "adapter": self.adapter}
+        restored = _execute_dns_action(request) if is_admin() else self._launch_privileged_dns_request(request)
+        if restored.get("ok"):
+            self._connection_refresh_requested.set()
+        return restored
 
     def apply_internet_dns_recommendation(self, profile_id: str):
         """Apply only a DNS pair measured and recommended by the most recent completed scan."""
