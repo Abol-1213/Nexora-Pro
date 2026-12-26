@@ -14,6 +14,8 @@ import re
 import socket
 import statistics
 import subprocess
+import secrets
+import struct
 import time
 from typing import Callable, Optional
 
@@ -205,11 +207,11 @@ class InternetOptimizer:
             parsed = ipaddress.ip_address(str(address))
             family = socket.AF_INET6 if parsed.version == 6 else socket.AF_INET
             destination = (str(parsed), 53, 0, 0) if family == socket.AF_INET6 else (str(parsed), 53)
-            transaction_id = int.from_bytes(__import__("secrets").token_bytes(2), "big")
+            transaction_id = int.from_bytes(secrets.token_bytes(2), "big")
             query = (
-                __import__("struct").pack("!HHHHHH", transaction_id, 0x0100, 1, 0, 0, 0)
+                struct.pack("!HHHHHH", transaction_id, 0x0100, 1, 0, 0, 0)
                 + self._encode_dns_name("example.com")
-                + __import__("struct").pack("!HH", 1, 1)
+                + struct.pack("!HH", 1, 1)
             )
             with socket.socket(family, socket.SOCK_DGRAM) as client:
                 client.settimeout(timeout)
@@ -219,7 +221,7 @@ class InternetOptimizer:
                 elapsed = (time.perf_counter() - started) * 1000.0
             if len(response) < 12:
                 raise ValueError("DNS response is incomplete")
-            response_id, flags = __import__("struct").unpack("!HH", response[:4])
+            response_id, flags = struct.unpack("!HH", response[:4])
             if response_id != transaction_id or not (flags & 0x8000):
                 raise ValueError("DNS response did not match the query")
             return {
@@ -355,7 +357,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         gateway_avg = gateway.get("avg_ms") if gateway else None
         gateway_jitter = gateway.get("jitter_ms") if gateway else None
         wifi_signal = wifi.get("signal_pct")
-        is_wifi = bool(wifi.get("available"))
+        is_wifi = bool(wifi.get("is_wifi") or wifi.get("available"))
 
         gateway_degraded = False
         if gateway and gateway.get("status") != "no_reply":
@@ -465,38 +467,36 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
 
         recommendation = None
         if best_public:
-            profile = next(
-                (
-                    item for item in DNS_PROFILES.values()
-                    if item["primary"] == best_public["server"]
-                ),
-                None,
-            )
+            profile = DNS_PROFILES.get(str(best_public.get("profile_id") or ""))
             if profile:
+                primary_probe = next(
+                    (row for row in public_dns_metrics if row.get("server") == profile["primary"] and row.get("ok") and row.get("rcode") == 0),
+                    None,
+                )
                 secondary_probe = next(
                     (row for row in public_dns_metrics if row.get("server") == profile["secondary"] and row.get("ok") and row.get("rcode") == 0),
                     None,
                 )
                 public_pair_latency = (
-                    round(statistics.mean([float(best_public["latency_ms"]), float(secondary_probe["latency_ms"])]), 1)
-                    if secondary_probe else None
+                    round(statistics.mean([float(primary_probe["latency_ms"]), float(secondary_probe["latency_ms"])]), 1)
+                    if primary_probe and secondary_probe else None
                 )
                 materially_faster = (
                     configured_latency is None
-                    or (configured_latency - float(best_public["latency_ms"])) >= 45.0
+                    or (configured_latency - float(primary_probe["latency_ms"] if primary_probe else 9999)) >= 45.0
                 )
-                if secondary_probe and materially_faster and (current_dns_problem or configured_latency is not None):
+                if primary_probe and secondary_probe and materially_faster:
                     recommendation = {
                         "profile_id": profile["id"],
                         "name": profile["name"],
                         "primary": profile["primary"],
                         "secondary": profile["secondary"],
-                        "measured_primary_ms": float(best_public["latency_ms"]),
+                        "measured_primary_ms": float(primary_probe["latency_ms"]),
                         "measured_pair_ms": public_pair_latency,
                         "reason": (
                             "DNS فعلی پاسخ معتبر نداد"
                             if not configured_good
-                            else f"DNS فعلی {configured_latency:g} ms و DNS پیشنهادی {float(best_public['latency_ms']):g} ms پاسخ داد"
+                            else f"DNS فعلی {configured_latency:g} ms و DNS پیشنهادی {float(primary_probe['latency_ms']):g} ms پاسخ داد"
                         ),
                     }
 
@@ -550,6 +550,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         stats_before = self.stats_reader(adapter_name)
         wifi = self.wifi_reader()
         is_wifi = bool(wifi.get("available")) or bool(re.search(r"wi.?fi|wireless|wlan", adapter_name, re.IGNORECASE))
+        wifi["is_wifi"] = is_wifi
 
         targets = list(PUBLIC_TARGETS)
         ping_jobs = {}
