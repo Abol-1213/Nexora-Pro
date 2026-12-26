@@ -56,7 +56,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.0.9"
+APP_VERSION = "1.0.10"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -445,15 +445,22 @@ def is_admin() -> bool:
         return False
 
 
-def run_hidden(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+def run_hidden(cmd, timeout=12):
+    """Run a hidden Windows command with a bounded wait so the UI cannot hang indefinitely."""
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        timeout=timeout,
+    )
 
 
 def get_adapter() -> str:
     res = run_hidden([
         "powershell", "-NoProfile", "-Command",
         "Get-NetAdapter | Where-Object {$_.Status -eq 'Up'} | Select-Object -First 1 -ExpandProperty Name",
-    ])
+    ], timeout=8)
     return res.stdout.strip() or "Wi-Fi"
 
 
@@ -953,6 +960,10 @@ HTML_UI = r"""<!DOCTYPE html>
     .settings-update-content { grid-template-columns: 1fr; }
   }
 
+  /* Keep the native RTL dashboard while placing window controls on the right. */
+  .custom-titlebar { direction: ltr !important; flex-direction: row !important; }
+  .custom-titlebar .titlebar-brand { direction: ltr; margin-right: auto; }
+  .custom-titlebar .window-actions { direction: ltr; margin-left: auto; }
   /* Performance profile: retain the dark/gold visual language with cheaper composition. */
   .sidebar, .top, .card { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
   .hero-backdrop { filter: none !important; opacity: .20 !important; transform: none !important; }
@@ -1268,11 +1279,20 @@ HTML_UI = r"""<!DOCTYPE html>
       try {
         const adapterState = await window.pywebview.api.current_adapter();
         adapterPolls += 1;
-        if (adapterState.ready || adapterPolls >= 12) {
+        if (adapterState.ready) {
           document.getElementById("connText").textContent = adapterState.adapter || "Wi-Fi";
           clearInterval(adapterTimer);
+        } else if (adapterPolls >= 60) {
+          document.getElementById("connText").textContent = "شبکه شناسایی نشد";
+          clearInterval(adapterTimer);
         }
-      } catch (_) { clearInterval(adapterTimer); }
+      } catch (_) {
+        adapterPolls += 1;
+        if (adapterPolls >= 60) {
+          document.getElementById("connText").textContent = "شبکه در دسترس نیست";
+          clearInterval(adapterTimer);
+        }
+      }
     }, 350);
     if (st.logo) { document.getElementById("appLogo").src = st.logo; document.getElementById("aboutLogo").src = st.logo; document.getElementById("titlebarLogo").src = st.logo; }
     document.getElementById("aboutVersion").textContent = st.version || "1.0.5";
@@ -1549,9 +1569,31 @@ HTML_UI = r"""<!DOCTYPE html>
     }
   }
 
-  window.addEventListener("pywebviewready", () => {
-    initUI();
-  });
+  // pywebviewready can fire before this script attaches its listener on some WebView2 starts.
+  // Retry the bridge from DOMContentLoaded/load as well, and guard against duplicate initialization.
+  let nexoraUIBooted = false;
+  let nexoraUIBooting = false;
+  async function bootNexoraUI() {
+    if (nexoraUIBooted || nexoraUIBooting) return;
+    const api = window.pywebview && window.pywebview.api;
+    if (!api || typeof api.state !== "function") return;
+    nexoraUIBooting = true;
+    try {
+      await initUI();
+      nexoraUIBooted = true;
+      if (nexoraUIBootstrapTimer) clearInterval(nexoraUIBootstrapTimer);
+    } catch (error) {
+      console.error("NEXORA UI initialization failed; it will retry.", error);
+      const connText = document.getElementById("connText");
+      if (connText) connText.textContent = "در حال بارگذاری دوباره…";
+    } finally {
+      nexoraUIBooting = false;
+    }
+  }
+  window.addEventListener("pywebviewready", bootNexoraUI);
+  document.addEventListener("DOMContentLoaded", bootNexoraUI);
+  window.addEventListener("load", bootNexoraUI);
+  const nexoraUIBootstrapTimer = setInterval(bootNexoraUI, 250);
 </script>
 </body>
 </html>
@@ -1637,7 +1679,7 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
     dns = ($dns -join ', ')
 }} | ConvertTo-Json -Compress
 """
-            result = run_hidden(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+            result = run_hidden(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], timeout=10)
             if result.returncode != 0 or not result.stdout.strip():
                 return {"ok": False, "msg": "خواندن اطلاعات کارت شبکه از ویندوز ناموفق بود"}
             data = json.loads(result.stdout.strip())

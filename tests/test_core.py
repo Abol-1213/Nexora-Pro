@@ -100,6 +100,23 @@ class CoreTests(unittest.TestCase):
         self.assertIn("backdrop-filter: none !important", html)
         self.assertIn("animation: none !important", html)
 
+    def test_ui_bootstrap_recovers_if_pywebviewready_event_is_missed(self):
+        html = app.HTML_UI
+        self.assertIn("window.addEventListener(\"pywebviewready\", bootNexoraUI)", html)
+        self.assertIn("document.addEventListener(\"DOMContentLoaded\", bootNexoraUI)", html)
+        self.assertIn("window.addEventListener(\"load\", bootNexoraUI)", html)
+        self.assertIn("setInterval(bootNexoraUI, 250)", html)
+        self.assertIn("nexoraUIBooting", html)
+
+    def test_window_controls_are_explicitly_aligned_right(self):
+        html = app.HTML_UI
+        self.assertIn(".custom-titlebar { direction: ltr !important;", html)
+        self.assertIn(".custom-titlebar .window-actions { direction: ltr;", html)
+
+    def test_adapter_detection_and_network_overview_have_timeouts(self):
+        self.assertIn("timeout=8", inspect.getsource(app.get_adapter))
+        self.assertIn("timeout=10", inspect.getsource(app.Api.network_overview))
+
     def test_single_instance_guard_is_present(self):
         import inspect
         self.assertIn("CreateMutexW", inspect.getsource(app.acquire_single_instance))
