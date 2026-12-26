@@ -356,26 +356,36 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
     ):
         findings = []
         recommendations = []
-        gateway_loss = float(gateway.get("loss_pct", 100)) if gateway else None
-        gateway_avg = gateway.get("avg_ms") if gateway else None
-        gateway_jitter = gateway.get("jitter_ms") if gateway else None
+        gateway_status = str(gateway.get("status", "")) if gateway else ""
+        gateway_has_metrics = gateway_status in ("ok", "degraded", "reply_without_samples")
+        gateway_loss = float(gateway.get("loss_pct", 0)) if gateway_has_metrics else None
+        gateway_avg = gateway.get("avg_ms") if gateway_has_metrics else None
+        gateway_jitter = gateway.get("jitter_ms") if gateway_has_metrics else None
         wifi_signal = wifi.get("signal_pct")
         is_wifi = bool(wifi.get("is_wifi"))
 
         gateway_degraded = False
-        if gateway and gateway.get("status") != "no_reply":
+        if gateway_has_metrics:
             latency_limit = 35.0 if is_wifi else 18.0
             gateway_degraded = (
                 (gateway_loss is not None and gateway_loss >= 8.0)
                 or (gateway_avg is not None and gateway_avg > latency_limit)
                 or (gateway_jitter is not None and gateway_jitter > 12.0)
             )
-        elif gateway and gateway.get("status") == "no_reply":
+        elif gateway_status == "no_reply":
             findings.append({
                 "id": "gateway_icmp_unanswered",
                 "severity": "info",
                 "title": "روتر به درخواست Ping پاسخ نداد",
                 "detail": "بعضی روترها پاسخ ICMP را محدود می‌کنند؛ به همین دلیل این نتیجه به‌تنهایی اثبات Packet Loss در شبکهٔ محلی نیست.",
+                "action": "",
+            })
+        elif gateway:
+            findings.append({
+                "id": "gateway_probe_unavailable",
+                "severity": "info",
+                "title": "اندازه‌گیری Gateway قابل اتکا نبود",
+                "detail": "فرمان یا ابزار اندازه‌گیری Gateway نتیجهٔ معتبر نداد؛ این مورد به‌عنوان Packet Loss محلی محاسبه نشده است.",
                 "action": "",
             })
 
@@ -423,7 +433,10 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         loss_rows = [row for row in valid_public if float(row.get("loss_pct", 0)) >= 8.0]
         elevated_rows = [row for row in valid_public if row.get("avg_ms") is not None and float(row["avg_ms"]) >= 100.0]
         tcp_reachable = any(item.get("reachable") for item in tcp_checks)
-        all_public_no_icmp = bool(public_metrics) and all(row.get("status") == "no_reply" for row in public_metrics)
+        valid_icmp_statuses = ("ok", "degraded", "reply_without_samples")
+        all_public_no_icmp = bool(public_metrics) and all(
+            row.get("status") not in valid_icmp_statuses for row in public_metrics
+        )
 
         if all_public_no_icmp and tcp_reachable:
             findings.append({
@@ -616,7 +629,8 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
 
         self._progress("reachability", 52, "در حال تفکیک محدودیت ICMP از قطع واقعی مسیر")
         tcp_targets = []
-        if all(row.get("status") == "no_reply" for row in public_metrics):
+        valid_icmp_statuses = ("ok", "degraded", "reply_without_samples")
+        if public_metrics and all(row.get("status") not in valid_icmp_statuses for row in public_metrics):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
                 tcp_targets = list(executor.map(
                     lambda target: self.tcp_probe(target["ip"], target["port"]),
