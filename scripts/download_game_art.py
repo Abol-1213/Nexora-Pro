@@ -87,10 +87,19 @@ def select_best_valorant_image(zip_data: bytes) -> tuple[bytes, str]:
     return best[1], best[2]
 
 
-def save_jpeg(data: bytes, destination: Path, minimum_side: int = 256):
+def meets_minimum_dimensions(width: int, height: int, minimum_width: int, minimum_height: int) -> bool:
+    return width >= minimum_width and height >= minimum_height
+
+
+def save_jpeg(
+    data: bytes,
+    destination: Path,
+    minimum_width: int = 256,
+    minimum_height: int = 256,
+):
     with Image.open(io.BytesIO(data)) as opened:
         image = ImageOps.exif_transpose(opened)
-        if image.width < minimum_side or image.height < minimum_side:
+        if not meets_minimum_dimensions(image.width, image.height, minimum_width, minimum_height):
             raise RuntimeError(
                 f"Artwork is too small ({image.width}x{image.height}): {destination.name}"
             )
@@ -112,7 +121,8 @@ def main():
 
     for game, url in GAME_ART_URLS.items():
         data = fetch_bytes(url)
-        save_jpeg(data, ASSET_DIR / f"{game}.jpg", minimum_side=500)
+        # Steam Library Heroes are intentionally panoramic (about 1000x200).
+        save_jpeg(data, ASSET_DIR / f"{game}.jpg", minimum_width=800, minimum_height=150)
 
     try:
         riot_zip = fetch_bytes(VALORANT_OFFICIAL_MEDIA_ZIP)
@@ -120,7 +130,7 @@ def main():
     except Exception as exc:
         logging.warning("Official VALORANT media download failed; using verified agent artwork fallback: %s", exc)
         valorant_data = fetch_bytes(VALORANT_FALLBACK_IMAGE)
-    save_jpeg(valorant_data, ASSET_DIR / "valorant.jpg", minimum_side=256)
+    save_jpeg(valorant_data, ASSET_DIR / "valorant.jpg", minimum_width=256, minimum_height=256)
 
 
 if __name__ == "__main__":

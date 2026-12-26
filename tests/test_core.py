@@ -158,6 +158,15 @@ class CoreTests(unittest.TestCase):
         self.assertIn('logo.save(LOGO_PNG', icon_script)
         self.assertIn('logo.save(OUT, format="ICO"', icon_script)
 
+    def test_artwork_downloader_accepts_panoramic_steam_library_images(self):
+        spec = importlib.util.spec_from_file_location(
+            "nexora_art_downloader", ROOT / "scripts" / "download_game_art.py"
+        )
+        downloader = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(downloader)
+        self.assertTrue(downloader.meets_minimum_dimensions(1000, 200, 800, 150))
+        self.assertFalse(downloader.meets_minimum_dimensions(600, 100, 800, 150))
+
     def test_release_build_packs_real_game_art_before_pyinstaller(self):
         workflow = (ROOT / ".github" / "workflows" / "release-windows.yml").read_text(encoding="utf-8")
         self.assertIn("python scripts/download_game_art.py", workflow)
