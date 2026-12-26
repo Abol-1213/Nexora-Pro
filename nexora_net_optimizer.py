@@ -2940,8 +2940,12 @@ HTML_UI = r"""<!DOCTYPE html>
 
     const gateway = report.gateway || {};
     optimizerSetText("internetOptimizerGatewayMetric", optimizerText(gateway.avg_ms, " ms"));
-    optimizerSetText("internetOptimizerGatewaySub",
-      gateway.loss_pct === undefined ? "Gateway در دسترس نبود" : "Packet Loss: " + optimizerText(gateway.loss_pct, "%"));
+    const gatewaySub = gateway.status === "no_reply"
+      ? "Gateway به ICMP پاسخ نداد"
+      : gateway.status === "error" || gateway.status === "unavailable"
+        ? "اندازه‌گیری Gateway ناموفق بود"
+        : "Packet Loss: " + optimizerText(gateway.loss_pct, "%");
+    optimizerSetText("internetOptimizerGatewaySub", gatewaySub);
     optimizerSetText("internetOptimizerInternetMetric", optimizerText(report.internet_median_ms, " ms"));
     optimizerSetText("internetOptimizerLossMetric", optimizerText(report.packet_loss_median_pct, "%"));
     const dnsRows = (report.dns_tests || []).filter(row => row.ok && row.rcode === 0);
@@ -2988,9 +2992,13 @@ HTML_UI = r"""<!DOCTYPE html>
         small.textContent = route.ip || "—";
         name.append(strong, small);
         line.appendChild(name);
-        optimizerAppendStat(line, optimizerText(metric.avg_ms, " ms"), "میانگین");
-        optimizerAppendStat(line, optimizerText(metric.jitter_ms, " ms"), "Jitter");
-        optimizerAppendStat(line, optimizerText(metric.loss_pct, "%"), "Packet Loss");
+        const metricUnavailable = metric.status === "no_reply" || metric.status === "error" || metric.status === "unavailable";
+        optimizerAppendStat(line, metricUnavailable ? "—" : optimizerText(metric.avg_ms, " ms"), "میانگین");
+        optimizerAppendStat(line, metricUnavailable ? "—" : optimizerText(metric.jitter_ms, " ms"), "Jitter");
+        const lossValue = metric.status === "no_reply" ? "بدون پاسخ" :
+          metric.status === "error" || metric.status === "unavailable" ? "ناموفق" :
+          optimizerText(metric.loss_pct, "%");
+        optimizerAppendStat(line, lossValue, metricUnavailable ? "وضعیت ICMP" : "Packet Loss");
         routeList.appendChild(line);
       });
     }
