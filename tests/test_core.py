@@ -123,7 +123,9 @@ class CoreTests(unittest.TestCase):
         self.assertIn("window.addEventListener(\"pywebviewready\", bootNexoraUI)", html)
         self.assertIn("document.addEventListener(\"DOMContentLoaded\", bootNexoraUI)", html)
         self.assertIn("window.addEventListener(\"load\", bootNexoraUI)", html)
-        self.assertIn("setInterval(bootNexoraUI, 250)", html)
+        self.assertIn("scheduleNexoraUIBootstrap()", html)
+        self.assertIn("Math.min(3000, 300 * Math.pow(1.65", html)
+        self.assertNotIn("setInterval(bootNexoraUI, 250)", html)
         self.assertIn("nexoraUIBooting", html)
 
     def test_window_controls_are_explicitly_aligned_right(self):
