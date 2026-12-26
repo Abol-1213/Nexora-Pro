@@ -1,5 +1,7 @@
 import importlib.util
 import inspect
+import ctypes
+import json
 import os
 import sys
 import tempfile
@@ -31,11 +33,11 @@ class CoreTests(unittest.TestCase):
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
         release = {
-            "tag_name": "v1.3.0",
+            "tag_name": "v1.4.0",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "NexoraPro-Setup.exe"}, {"name": "NexoraPro-Setup.exe.sha256"}, {"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
-            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.2.9",
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.4.0",
         }
         with patch.object(app.Api, "_latest_release", return_value=release):
             result = api.check_for_updates()
@@ -43,7 +45,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["is_update"])
         self.assertTrue(result["download_available"])
         self.assertFalse(result["installer_available"])
-        self.assertEqual(result["latest_version"], "1.3.0")
+        self.assertEqual(result["latest_version"], "1.4.0")
 
     def test_legacy_database_is_copied_to_user_data_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -148,15 +150,33 @@ class CoreTests(unittest.TestCase):
         self.assertIn("activate_existing_window", inspect.getsource(app.acquire_single_instance))
         self.assertIn("SetForegroundWindow", inspect.getsource(app.activate_existing_window))
 
-    def test_app_starts_without_uac_and_elevates_only_dns_operations(self):
+    def test_startup_requests_uac_for_a_separate_persistent_dns_worker(self):
         import inspect
         main_source = inspect.getsource(app.main)
-        self.assertNotIn("ensure_admin", main_source)
-        self.assertIn("acquire_single_instance", main_source)
-        self.assertIn("--apply-dns-request", main_source)
-        self.assertIn("_launch_privileged_dns_request", inspect.getsource(app.Api.connect_dns))
-        self.assertIn("_launch_privileged_dns_request", inspect.getsource(app.Api.reset_dns))
-        self.assertIn("ShellExecuteW", inspect.getsource(app.Api._launch_privileged_dns_request))
+        worker_source = inspect.getsource(app.start_privileged_dns_worker)
+        self.assertIn("start_privileged_dns_worker()", main_source)
+        self.assertLess(main_source.index("acquire_single_instance"), main_source.index("start_privileged_dns_worker"))
+        self.assertLess(main_source.index("start_privileged_dns_worker"), main_source.index("webview.create_window"))
+        self.assertIn('"runas"', worker_source)
+        self.assertIn('"--dns-worker"', worker_source)
+        self.assertIn("user_sid = _current_user_sid_string()", worker_source)
+        self.assertIn('arguments = ["--dns-worker", str(parent_pid), user_sid]', worker_source)
+        self.assertIn("ShellExecuteW", worker_source)
+        self.assertIn("sys.executable", worker_source)
+        self.assertNotIn("ensure_admin_startup", main_source)
+        self.assertIn("--dns-worker", main_source)
+        self.assertIn("run_privileged_dns_worker(sys.argv[2], sys.argv[3])", main_source)
+        worker_loop = inspect.getsource(app.run_privileged_dns_worker)
+        self.assertIn("_parent_process_is_alive(parent_pid)", worker_loop)
+        self.assertIn("_serve_dns_named_pipe_once(pipe_handle, parent_pid)", worker_loop)
+        self.assertIn("_handle_dns_worker_payload", worker_loop + inspect.getsource(app._serve_dns_named_pipe_once))
+        self.assertIn("GetNamedPipeClientProcessId", inspect.getsource(app._serve_dns_named_pipe_once))
+        pipe_source = inspect.getsource(app._create_dns_named_pipe)
+        self.assertIn("PIPE_REJECT_REMOTE_CLIENTS", pipe_source)
+        self.assertIn("allowed_user_sid", pipe_source)
+        self.assertIn("GRGW", pipe_source)
+        self.assertIn("_current_user_sid_string()", worker_source)
+        self.assertIn("user_sid", worker_source)
         self.assertIn("get_privileged_dns_result", app.HTML_UI)
         helper_source = inspect.getsource(app.apply_privileged_dns_request)
         self.assertIn("_execute_dns_action", helper_source)
@@ -166,6 +186,109 @@ class CoreTests(unittest.TestCase):
         self.assertIn("PrivilegesRequired=lowest", installer)
         self.assertIn("Flags: postinstall nowait skipifsilent", installer)
         self.assertIn('WorkingDir: "{app}"', installer)
+        self.assertIn("keep the PyWebView/Edge WebView2 host unelevated", main_source)
+
+    def test_worker_startup_skips_uac_when_not_windows_or_already_admin(self):
+        with patch.object(app.sys, "platform", "linux"), patch.object(app, "is_admin", return_value=False):
+            self.assertTrue(app.start_privileged_dns_worker())
+        with patch.object(app.sys, "platform", "win32"), patch.object(app, "is_admin", return_value=True):
+            self.assertTrue(app.start_privileged_dns_worker())
+
+    def test_dns_cache_flush_runs_directly_or_through_the_authenticated_worker(self):
+        api = object.__new__(app.Api)
+        api._connection_refresh_requested = threading.Event()
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app, "is_admin", return_value=True):
+                with patch.object(app, "run_hidden", return_value=MagicMock(returncode=0)) as runner:
+                    success = api.flush_dns_cache()
+        self.assertTrue(success["ok"])
+        runner.assert_called_once_with(["ipconfig", "/flushdns"], timeout=5)
+        self.assertTrue(api._connection_refresh_requested.is_set())
+
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app, "is_admin", return_value=False):
+                with patch.object(api, "_launch_privileged_dns_request",
+                                  return_value={"ok": True, "msg": "done"}) as send:
+                    result = api.flush_dns_cache()
+        self.assertTrue(result["ok"])
+        send.assert_called_once_with({"action": "flush"})
+
+    def test_dns_actions_fail_immediately_when_startup_uac_was_cancelled(self):
+        api = object.__new__(app.Api)
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app, "_DNS_WORKER_START_ERROR", "UAC declined"):
+                with patch.object(app, "_dns_pipe_exchange") as exchange:
+                    result = api._launch_privileged_dns_request({"action": "flush"})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["msg"], "UAC declined")
+        exchange.assert_not_called()
+
+    def test_dns_worker_rejects_requests_from_any_process_other_than_its_ui_parent(self):
+        import json
+        payload = json.dumps({"action": "flush"}).encode("utf-8")
+        with patch.object(app, "_execute_dns_action") as execute:
+            rejected = app._handle_dns_worker_payload(payload, client_pid=98766, parent_pid=98765)
+        self.assertFalse(rejected["ok"])
+        execute.assert_not_called()
+
+        with patch.object(app, "_execute_dns_action", return_value={"ok": True, "msg": "done"}) as execute:
+            accepted = app._handle_dns_worker_payload(payload, client_pid=98765, parent_pid=98765)
+        self.assertTrue(accepted["ok"])
+        execute.assert_called_once_with({"action": "flush"})
+
+    def test_dns_worker_rejects_invalid_json_and_unknown_actions(self):
+        with patch.object(app, "_execute_dns_action") as execute:
+            malformed = app._handle_dns_worker_payload(b"not-json", client_pid=42, parent_pid=42)
+            unknown = app._handle_dns_worker_payload(b'{"action":"run"}', client_pid=42, parent_pid=42)
+        self.assertFalse(malformed["ok"])
+        self.assertFalse(unknown["ok"])
+        execute.assert_not_called()
+
+    def test_dns_pipe_client_calls_named_pipe_with_bounded_timeout(self):
+        api = object.__new__(app.Api)
+        response = {"ok": True, "msg": "done"}
+        encoded = json.dumps(response).encode("utf-8")
+        fake_kernel = MagicMock()
+        def fake_call(name, incoming, incoming_size, outgoing, outgoing_size, bytes_read, timeout):
+            ctypes.memmove(outgoing, encoded, len(encoded))
+            ctypes.cast(bytes_read, ctypes.POINTER(ctypes.c_ulong)).contents.value = len(encoded)
+            return True
+        fake_kernel.CallNamedPipeW = fake_call
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app.ctypes, "windll", types.SimpleNamespace(kernel32=fake_kernel), create=True):
+                with patch.object(app.os, "getpid", return_value=777):
+                    result = app._dns_pipe_exchange({"action": "flush"}, timeout_ms=9000)
+        self.assertEqual(result, response)
+        self.assertIn("CallNamedPipeW", inspect.getsource(app._dns_pipe_exchange))
+        self.assertIn("GetNamedPipeClientProcessId", inspect.getsource(app._serve_dns_named_pipe_once))
+
+    def test_dns_cache_flush_action_does_not_require_a_network_adapter(self):
+        with patch.object(app, "run_hidden", return_value=MagicMock(returncode=0)) as runner:
+            result = app._execute_dns_action({"action": "flush"})
+        self.assertTrue(result["ok"])
+        runner.assert_called_once_with(["ipconfig", "/flushdns"], timeout=5)
+
+    def test_dns_reset_uses_bounded_shorter_waits_and_refreshes_connection_state(self):
+        api = object.__new__(app.Api)
+        api._adapter_ready = threading.Event()
+        api._adapter_ready.set()
+        api.adapter = "Wi-Fi"
+        api._connection_refresh_requested = threading.Event()
+        with patch.object(app, "is_admin", return_value=True):
+            with patch.object(app, "_execute_dns_action", return_value={"ok": True, "msg": "ok"}) as execute:
+                result = api.reset_dns()
+        self.assertTrue(result["ok"])
+        execute.assert_called_once_with({"action": "reset", "adapter": "Wi-Fi"})
+        self.assertTrue(api._connection_refresh_requested.is_set())
+        self.assertIn("wait(timeout=2.5)", inspect.getsource(app.Api.reset_dns))
+        self.assertIn("timeout=7", inspect.getsource(app._execute_dns_action))
+
+    def test_dns_tools_show_immediate_busy_feedback_and_prevent_duplicate_requests(self):
+        self.assertIn('id="resetDnsBtn"', app.HTML_UI)
+        self.assertIn('id="flushDnsCacheBtn"', app.HTML_UI)
+        self.assertIn('button.textContent = "در حال بازنشانی…"', app.HTML_UI)
+        self.assertIn('notify("در حال پاک‌سازی کش DNS ویندوز…")', app.HTML_UI)
+        self.assertIn('if (button && button.disabled) return;', app.HTML_UI)
 
     def test_dns_action_rejects_invalid_addresses_before_running_netsh(self):
         with patch.object(app, "run_hidden") as runner:
@@ -415,7 +538,7 @@ class CoreTests(unittest.TestCase):
     def test_network_monitor_has_bounded_background_polling(self):
         source = inspect.getsource(app.Api._connection_monitor_loop)
         self.assertIn("self.network_overview()", source)
-        self.assertIn("self._connection_stop.wait(6.0)", source)
+        self.assertIn("self._connection_stop.wait(3.0)", source)
         self.assertIn("history[-24:]", source)
         self.assertIn('"probe_host": probe_host', source)
         self.assertIn('self._probe_external_connection(overview.get("dns", ""))', source)
@@ -441,10 +564,18 @@ class CoreTests(unittest.TestCase):
                        'id="connectionChartTarget"',
                        'function renderConnectionChart(history)',
                        'function refreshConnectionMonitorUI()',
-                       'setInterval(refreshConnectionMonitorUI, 6000)'):
+                       'setInterval(refreshConnectionMonitorUI, 1800)'):
             self.assertIn(marker, app.HTML_UI)
         self.assertNotIn("پاسخ به 1.1.1.1", app.HTML_UI)
         self.assertIn('"سرور DNS فعال · " + data.probe_host', app.HTML_UI)
+        self.assertIn('<path id="connectionChartLine" d=""', app.HTML_UI)
+        self.assertIn('function connectionChartPath(points)', app.HTML_UI)
+        self.assertIn('requestAnimationFrame(drawFrame)', app.HTML_UI)
+        self.assertIn('const duration = 720;', app.HTML_UI)
+        self.assertIn('<path id="connectionChartLine" d=""', app.HTML_UI)
+        self.assertIn('function connectionChartPath(points)', app.HTML_UI)
+        self.assertIn('requestAnimationFrame(drawFrame)', app.HTML_UI)
+        self.assertIn('const duration = 720;', app.HTML_UI)
 
     def test_settings_icon_and_sidebar_hover_interactions_are_refined(self):
         html = app.HTML_UI
@@ -492,8 +623,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
         self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
-        self.assertIn('id="currentVersion">1.2.9', html)
-        self.assertIn('id="aboutVersion">1.2.9', html)
+        self.assertIn('id="currentVersion">1.3.0', html)
+        self.assertIn('id="aboutVersion">1.3.0', html)
 
     def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
         installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
@@ -714,6 +845,9 @@ Pakete: Gesendet = 4, Empfangen = 2, Verloren = 2 (50% Verlust)
         self.assertIn("@keyframes spin", html)
         self.assertNotIn(".conn-dot, .scan-bar, .scan-bar::after, .radar::after", html)
         self.assertIn(".conn-dot, .page { animation: none !important; }", html)
+        self.assertIn('#connBadge[data-state="online"] .conn-dot', html)
+        self.assertIn("animation:nexoraOnlinePulse 1.35s ease-in-out infinite !important", html)
+        self.assertIn("@keyframes nexoraOnlinePulse", html)
 
     def test_titlebar_controls_have_clear_separation(self):
         html = app.HTML_UI

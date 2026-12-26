@@ -60,8 +60,11 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.2.9"
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
+DNS_REQUEST_DIR = Path(USER_DATA_DIR) / "dns_requests"
+DNS_PIPE_PREFIX = r"\\.\pipe\NexoraProDns"
+_DNS_WORKER_START_ERROR = ""
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
 
@@ -484,14 +487,388 @@ def run_hidden(cmd, timeout=12):
 
 
 def _dns_request_files(request_id: str):
-    """Resolve a strictly validated request ID to files inside the current user's data folder."""
+    """Resolve a strictly validated request ID to files in the private local IPC directory."""
     if not re.fullmatch(r"[a-f0-9]{32}", str(request_id or "")):
         return None
-    directory = Path(USER_DATA_DIR) / "dns_requests"
+    directory = Path(DNS_REQUEST_DIR)
     return (
         directory / f"{request_id}.request.json",
         directory / f"{request_id}.result.json",
     )
+
+
+def _parent_process_is_alive(parent_pid: int) -> bool:
+    """Check a Windows process handle without polling or blocking the UI process."""
+    if sys.platform != "win32" or not isinstance(parent_pid, int) or parent_pid <= 0:
+        return False
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = kernel32.OpenProcess(0x00100000, False, parent_pid)
+        if not handle:
+            return False
+        try:
+            return kernel32.WaitForSingleObject(handle, 0) == 0x00000102
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        logging.exception("Could not check the parent UI process for the DNS worker")
+        return False
+
+
+def _dns_pipe_name(parent_pid: int) -> str:
+    """Give each app session a distinct local named-pipe endpoint."""
+    return f"{DNS_PIPE_PREFIX}-{int(parent_pid)}"
+
+
+def _handle_dns_worker_payload(payload: bytes, client_pid: int, parent_pid: int) -> dict:
+    """Accept DNS requests only from the exact unelevated UI process that launched this worker."""
+    if int(client_pid) != int(parent_pid):
+        logging.warning(
+            "Rejected DNS IPC request from PID %s; expected UI PID %s",
+            client_pid, parent_pid,
+        )
+        return {"ok": False, "msg": "درخواست مدیریتی از پردازش نامعتبر رد شد"}
+    try:
+        request = json.loads(payload.decode("utf-8"))
+        if not isinstance(request, dict):
+            raise ValueError("DNS request must be a JSON object")
+        action = str(request.get("action", "")).strip().lower()
+        if action not in ("connect", "reset", "flush"):
+            return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
+        return _execute_dns_action(request)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
+        logging.warning("Rejected malformed DNS IPC request from the Nexora UI process")
+        return {"ok": False, "msg": "ساختار درخواست DNS معتبر نیست"}
+    except Exception:
+        logging.exception("DNS IPC request handling failed")
+        return {"ok": False, "msg": "اجرای عملیات DNS با دسترسی مدیر ناموفق بود"}
+
+
+def _current_user_sid_string() -> str:
+    """Get the current token's user SID so only that Windows account can open the pipe."""
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", ctypes.c_ulong)]
+
+    class TokenUser(ctypes.Structure):
+        _fields_ = [("User", SidAndAttributes)]
+
+    kernel32 = ctypes.windll.kernel32
+    advapi32 = ctypes.windll.advapi32
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    token = ctypes.c_void_p()
+    open_token = advapi32.OpenProcessToken
+    open_token.restype = ctypes.c_bool
+    open_token.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)]
+    TOKEN_QUERY = 0x0008
+    if not open_token(kernel32.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
+        raise ctypes.WinError(kernel32.GetLastError())
+
+    try:
+        get_info = advapi32.GetTokenInformation
+        get_info.restype = ctypes.c_bool
+        get_info.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+            ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+        ]
+        required = ctypes.c_ulong()
+        get_info(token, 1, None, 0, ctypes.byref(required))  # TokenUser; size query
+        if not required.value:
+            raise ctypes.WinError(kernel32.GetLastError())
+        storage = ctypes.create_string_buffer(required.value)
+        if not get_info(token, 1, storage, required.value, ctypes.byref(required)):
+            raise ctypes.WinError(kernel32.GetLastError())
+
+        token_user = ctypes.cast(storage, ctypes.POINTER(TokenUser)).contents
+        sid_text = ctypes.c_wchar_p()
+        convert_sid = advapi32.ConvertSidToStringSidW
+        convert_sid.restype = ctypes.c_bool
+        convert_sid.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)]
+        if not convert_sid(token_user.User.Sid, ctypes.byref(sid_text)):
+            raise ctypes.WinError(kernel32.GetLastError())
+        try:
+            return str(sid_text.value)
+        finally:
+            kernel32.LocalFree(ctypes.cast(sid_text, ctypes.c_void_p))
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def _create_dns_named_pipe(parent_pid: int, allowed_user_sid: str):
+    """Create a message pipe ACL'd to the original UI account and authenticate its PID."""
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [
+            ("nLength", ctypes.c_ulong),
+            ("lpSecurityDescriptor", ctypes.c_void_p),
+            ("bInheritHandle", ctypes.c_int),
+        ]
+
+    advapi32 = ctypes.windll.advapi32
+    kernel32 = ctypes.windll.kernel32
+    descriptor = ctypes.c_void_p()
+    convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.restype = ctypes.c_bool
+    convert.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_ulong),
+    ]
+    # Grant access to SYSTEM, local Administrators, and the unelevated app's account.
+    # The SID is supplied by the UI before UAC, so credential elevation also works for standard users.
+    if not re.fullmatch(r"S-1-(?:[0-9]+-){1,14}[0-9]+", str(allowed_user_sid or "")):
+        raise ValueError("Invalid UI user SID for DNS pipe ACL")
+    security_sddl = f"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{allowed_user_sid})"
+    if not convert(security_sddl, 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(kernel32.GetLastError())
+
+    attributes = SecurityAttributes(
+        ctypes.sizeof(SecurityAttributes), descriptor, False
+    )
+    create_pipe = kernel32.CreateNamedPipeW
+    create_pipe.restype = ctypes.c_void_p
+    create_pipe.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+        ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+        ctypes.POINTER(SecurityAttributes),
+    ]
+    PIPE_ACCESS_DUPLEX = 0x00000003
+    PIPE_TYPE_MESSAGE = 0x00000004
+    PIPE_READMODE_MESSAGE = 0x00000002
+    PIPE_NOWAIT = 0x00000001
+    PIPE_UNLIMITED_INSTANCES = 255
+    PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
+    pipe = create_pipe(
+        _dns_pipe_name(parent_pid),
+        PIPE_ACCESS_DUPLEX,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1,
+        16384, 16384, 100,
+        ctypes.byref(attributes),
+    )
+    if pipe in (None, ctypes.c_void_p(-1).value):
+        error = kernel32.GetLastError()
+        local_free = kernel32.LocalFree
+        local_free.argtypes = [ctypes.c_void_p]
+        local_free(descriptor)
+        raise ctypes.WinError(error)
+    return pipe, descriptor
+
+
+def _serve_dns_named_pipe_once(pipe_handle, parent_pid: int) -> bool:
+    """Accept at most one authenticated request without blocking parent-lifetime checks."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.ConnectNamedPipe.restype = ctypes.c_bool
+    kernel32.ConnectNamedPipe.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    connected = bool(kernel32.ConnectNamedPipe(pipe_handle, None))
+    error = 0 if connected else kernel32.GetLastError()
+    ERROR_PIPE_CONNECTED = 535
+    ERROR_PIPE_LISTENING = 536
+    ERROR_NO_DATA = 232
+    if not connected and error not in (ERROR_PIPE_CONNECTED,):
+        if error in (ERROR_PIPE_LISTENING, ERROR_NO_DATA):
+            return False
+        logging.warning("ConnectNamedPipe failed with Windows error %s", error)
+        return False
+
+    try:
+        client_pid = ctypes.c_ulong()
+        get_client_pid = kernel32.GetNamedPipeClientProcessId
+        get_client_pid.restype = ctypes.c_bool
+        get_client_pid.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        if not get_client_pid(pipe_handle, ctypes.byref(client_pid)):
+            logging.warning("Could not identify the client PID of the DNS pipe")
+            return True
+
+        if client_pid.value != int(parent_pid):
+            logging.warning(
+                "Rejected named-pipe client PID %s; expected PID %s",
+                client_pid.value, parent_pid,
+            )
+            return True
+
+        # Switch this instance to blocking, message-oriented I/O only after
+        # verifying the actual client PID. The caller has a bounded timeout.
+        mode = ctypes.c_ulong(0x00000002)  # PIPE_READMODE_MESSAGE | PIPE_WAIT
+        set_mode = kernel32.SetNamedPipeHandleState
+        set_mode.restype = ctypes.c_bool
+        set_mode.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+        ]
+        if not set_mode(pipe_handle, ctypes.byref(mode), None, None):
+            logging.warning("Could not switch DNS pipe to blocking message mode")
+            return True
+
+        incoming = ctypes.create_string_buffer(16384)
+        bytes_read = ctypes.c_ulong()
+        read_file = kernel32.ReadFile
+        read_file.restype = ctypes.c_bool
+        read_file.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p,
+        ]
+        if not read_file(
+            pipe_handle, incoming, len(incoming) - 1,
+            ctypes.byref(bytes_read), None,
+        ):
+            logging.warning("DNS pipe request read failed with Windows error %s", kernel32.GetLastError())
+            response = {"ok": False, "msg": "دریافت درخواست DNS ناموفق بود"}
+        else:
+            response = _handle_dns_worker_payload(
+                incoming.raw[:bytes_read.value], client_pid.value, parent_pid
+            )
+
+        outgoing_bytes = json.dumps(response, ensure_ascii=False).encode("utf-8")
+        outgoing = ctypes.create_string_buffer(outgoing_bytes)
+        bytes_written = ctypes.c_ulong()
+        write_file = kernel32.WriteFile
+        write_file.restype = ctypes.c_bool
+        write_file.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p,
+        ]
+        if not write_file(
+            pipe_handle, outgoing, len(outgoing_bytes),
+            ctypes.byref(bytes_written), None,
+        ):
+            logging.warning("DNS pipe response write failed with Windows error %s", kernel32.GetLastError())
+        return True
+    finally:
+        try:
+            kernel32.DisconnectNamedPipe(pipe_handle)
+            mode = ctypes.c_ulong(0x00000007)  # PIPE_READMODE_MESSAGE | PIPE_NOWAIT
+            kernel32.SetNamedPipeHandleState(pipe_handle, ctypes.byref(mode), None, None)
+        except Exception:
+            logging.exception("Could not reset the DNS named pipe after a request")
+
+
+def run_privileged_dns_worker(parent_pid: int, allowed_user_sid: str) -> int:
+    """Serve DNS actions through a PID-authenticated local pipe; never host WebView2 here."""
+    if sys.platform != "win32" or not is_admin():
+        return 2
+    try:
+        parent_pid = int(parent_pid)
+    except (TypeError, ValueError):
+        return 2
+    if parent_pid <= 0 or parent_pid == os.getpid():
+        return 2
+
+    pipe_handle = None
+    descriptor = None
+    try:
+        pipe_handle, descriptor = _create_dns_named_pipe(parent_pid, allowed_user_sid)
+        logging.info("PID-authenticated elevated DNS pipe started for UI process %s", parent_pid)
+
+        while _parent_process_is_alive(parent_pid):
+            if not _serve_dns_named_pipe_once(pipe_handle, parent_pid):
+                time.sleep(0.10)
+        logging.info("Elevated DNS worker stopped because UI process %s exited", parent_pid)
+        return 0
+    except Exception:
+        logging.exception("Elevated DNS named-pipe worker could not start or continue")
+        return 1
+    finally:
+        if pipe_handle not in (None, ctypes.c_void_p(-1).value):
+            try:
+                ctypes.windll.kernel32.CloseHandle(pipe_handle)
+            except Exception:
+                logging.exception("Could not close the elevated DNS pipe")
+        if descriptor:
+            try:
+                ctypes.windll.kernel32.LocalFree(descriptor)
+            except Exception:
+                logging.exception("Could not release the DNS pipe security descriptor")
+
+
+def _dns_pipe_exchange(request: dict, timeout_ms: int = 45000) -> dict:
+    """Send one bounded JSON request and retry while the startup worker creates its pipe."""
+    parent_pid = os.getpid()
+    pipe_name = _dns_pipe_name(parent_pid)
+    payload = json.dumps(request, ensure_ascii=False).encode("utf-8")
+    if len(payload) > 16000:
+        return {"ok": False, "msg": "درخواست DNS بیش از اندازه بزرگ است"}
+
+    kernel32 = ctypes.windll.kernel32
+    call_pipe = kernel32.CallNamedPipeW
+    call_pipe.restype = ctypes.c_bool
+    call_pipe.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.c_ulong,
+    ]
+    incoming = ctypes.create_string_buffer(payload)
+    deadline = time.monotonic() + max(1, int(timeout_ms)) / 1000.0
+    last_error = 0
+
+    while time.monotonic() < deadline:
+        outgoing = ctypes.create_string_buffer(16384)
+        bytes_read = ctypes.c_ulong()
+        wait_ms = min(1000, max(1, int((deadline - time.monotonic()) * 1000)))
+        if call_pipe(
+            pipe_name, incoming, len(payload),
+            outgoing, len(outgoing) - 1, ctypes.byref(bytes_read),
+            wait_ms,
+        ):
+            try:
+                response = json.loads(outgoing.raw[:bytes_read.value].decode("utf-8"))
+                return response if isinstance(response, dict) else {
+                    "ok": False, "msg": "پاسخ ابزار مدیریتی DNS معتبر نیست"
+                }
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                logging.exception("Could not decode the elevated DNS worker response")
+                return {"ok": False, "msg": "پاسخ ابزار مدیریتی DNS قابل خواندن نیست"}
+
+        last_error = kernel32.GetLastError()
+        # The worker may still be starting or another short request may own
+        # its single pipe instance. Retry only these transient conditions.
+        if last_error not in (2, 121, 231, 232):
+            break
+        time.sleep(0.10)
+
+    logging.warning("CallNamedPipeW failed with Windows error %s", last_error)
+    if last_error in (2, 121, 231, 232):
+        return {"ok": False, "msg": "ابزار مدیریتی DNS تا پایان مهلت آماده نشد"}
+    return {"ok": False, "msg": "ارتباط امن با ابزار مدیریتی DNS برقرار نشد"}
+
+
+def start_privileged_dns_worker() -> bool:
+    """Request UAC once at app startup for a small DNS worker, keeping the WebView host unelevated."""
+    global _DNS_WORKER_START_ERROR
+    _DNS_WORKER_START_ERROR = ""
+    if sys.platform != "win32" or is_admin():
+        return True
+
+    parent_pid = os.getpid()
+    try:
+        user_sid = _current_user_sid_string()
+        arguments = ["--dns-worker", str(parent_pid), user_sid]
+        if not getattr(sys, "frozen", False):
+            arguments.insert(0, os.path.abspath(__file__))
+        parameters = subprocess.list2cmdline(arguments)
+
+        shell32 = ctypes.windll.shell32
+        shell32.ShellExecuteW.restype = ctypes.c_void_p
+        shell32.ShellExecuteW.argtypes = [
+            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+            ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int,
+        ]
+        launched = shell32.ShellExecuteW(None, "runas", sys.executable, parameters, BASE_DIR, 0)
+        if launched and int(launched) > 32:
+            logging.info("Requested one startup UAC approval for the separate DNS worker")
+            return True
+
+        _DNS_WORKER_START_ERROR = "دسترسی مدیر هنگام شروع برنامه تأیید نشد"
+        logging.warning("Startup authorization for the elevated DNS worker was cancelled or rejected")
+        return False
+    except Exception:
+        _DNS_WORKER_START_ERROR = "راه‌اندازی ابزار مدیریتی DNS ناموفق بود"
+        logging.exception("Could not start the elevated DNS worker")
+        return False
 
 
 def _execute_dns_action(request: dict) -> dict:
@@ -499,8 +876,20 @@ def _execute_dns_action(request: dict) -> dict:
     try:
         action = str(request.get("action", "")).strip().lower()
         adapter = str(request.get("adapter", "")).strip()
-        if not adapter or len(adapter) > 128 or any(ord(char) < 32 for char in adapter):
-            return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
+        if action not in ("connect", "reset", "flush"):
+            return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
+
+        if action == "flush":
+            flush = run_hidden(["ipconfig", "/flushdns"], timeout=5)
+            if flush.returncode == 0:
+                return {"ok": True, "msg": "کش DNS ویندوز با موفقیت پاک‌سازی شد"}
+            detail = (flush.stderr or flush.stdout or "").strip()
+            logging.warning("DNS cache flush returned %s: %s", flush.returncode, detail)
+            return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ سرویس DNS Client ویندوز را بررسی کنید"}
+
+        if action in ("connect", "reset"):
+            if not adapter or len(adapter) > 128 or any(ord(char) < 32 for char in adapter):
+                return {"ok": False, "msg": "نام کارت شبکه معتبر نیست"}
 
         if action == "connect":
             try:
@@ -529,7 +918,7 @@ def _execute_dns_action(request: dict) -> dict:
         elif action == "reset":
             first = run_hidden(
                 ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "dhcp"],
-                timeout=12,
+                timeout=7,
             )
             if first.returncode != 0:
                 return {"ok": False, "msg": "بازنشانی DNS انجام نشد؛ کارت شبکه را بررسی کنید"}
@@ -538,7 +927,7 @@ def _execute_dns_action(request: dict) -> dict:
             return {"ok": False, "msg": "درخواست تغییر DNS معتبر نیست"}
 
         try:
-            flush = run_hidden(["ipconfig", "/flushdns"], timeout=12)
+            flush = run_hidden(["ipconfig", "/flushdns"], timeout=5)
             if flush.returncode != 0:
                 logging.warning("DNS was changed but the local DNS cache could not be flushed")
         except Exception:
@@ -550,7 +939,7 @@ def _execute_dns_action(request: dict) -> dict:
 
 
 def apply_privileged_dns_request(request_id: str) -> int:
-    """Elevated one-shot helper. It accepts only a short-lived, validated DNS request."""
+    """Backward-compatible one-shot helper for requests created by older app versions."""
     paths = _dns_request_files(request_id)
     if not paths:
         return 2
@@ -1273,6 +1662,21 @@ HTML_UI = r"""<!DOCTYPE html>
   .nav:hover .nav-icon-about svg {
     animation: none !important;
   }
+  @keyframes nexoraOnlinePulse {
+    0%, 100% { opacity:1; transform:scale(1); box-shadow:0 0 0 0 rgba(52,211,153,.42),0 0 10px rgba(52,211,153,.95); }
+    50% { opacity:.62; transform:scale(1.18); box-shadow:0 0 0 5px rgba(52,211,153,0),0 0 15px rgba(52,211,153,.78); }
+  }
+  #connBadge[data-state="online"] .conn-dot {
+    background:#34d399 !important;
+    box-shadow:0 0 10px rgba(52,211,153,.95);
+    animation:nexoraOnlinePulse 1.35s ease-in-out infinite !important;
+  }
+  #connBadge[data-state="local"] .conn-dot { background:#f59e0b; box-shadow:0 0 9px rgba(245,158,11,.8); animation:none !important; }
+  #connBadge[data-state="offline"] .conn-dot { background:#f87171; box-shadow:0 0 9px rgba(248,113,113,.8); animation:none !important; }
+  #connBadge[data-state="checking"] .conn-dot { background:#94a3b8; box-shadow:0 0 8px rgba(148,163,184,.65); animation:none !important; }
+  @media(prefers-reduced-motion:reduce) {
+    #connBadge[data-state="online"] .conn-dot { animation:none !important; }
+  }
   .nav:hover, .nav:hover .nav-icon, .nav:hover > span:last-child,
   .nav:hover .nav-icon svg {
     transform: none !important;
@@ -1409,8 +1813,8 @@ HTML_UI = r"""<!DOCTYPE html>
                     </linearGradient>
                   </defs>
                   <path class="connection-chart-grid" d="M12 30H788M12 75H788M12 120H788"/>
-                  <polygon id="connectionChartArea" points="" fill="url(#connectionAreaGradient)"/>
-                  <polyline id="connectionChartLine" points="" fill="none" stroke="url(#connectionLineGradient)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path id="connectionChartArea" d="" fill="url(#connectionAreaGradient)"/>
+                  <path id="connectionChartLine" d="" fill="none" stroke="url(#connectionLineGradient)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
                   <circle id="connectionChartLast" cx="12" cy="75" r="5" fill="#e7c45e" stroke="#101720" stroke-width="3"/>
                 </svg>
                 <div id="connectionChartEmpty" class="connection-chart-empty">پس از اولین سنجش، نمودار در این قسمت نمایش داده می‌شود</div>
@@ -1434,7 +1838,7 @@ HTML_UI = r"""<!DOCTYPE html>
           </div>
 
           <button id="scanGameBtn" class="btn btn-gold" onclick="scanGame()">اسکن هوشمند DNS</button>
-          <button class="btn" onclick="resetDns()">بازنشانی تنظیمات DNS</button>
+          <button id="resetDnsBtn" class="btn" onclick="resetDns()">بازنشانی تنظیمات DNS</button>
         </div>
 
         <div id="gameScanBar" class="scan-bar">
@@ -1521,7 +1925,7 @@ HTML_UI = r"""<!DOCTYPE html>
                 <span class="settings-panel-mark">TOOLS</span>
               </div>
               <div class="quick-tools-grid">
-                <button class="quick-tool" onclick="flushDnsCache()">
+                <button id="flushDnsCacheBtn" class="quick-tool" onclick="flushDnsCache()">
                   <span class="quick-tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M6 7l1 13h10l1-13M9 7V4h6v3M9 11v5M15 11v5"/></svg></span>
                   <strong>پاک‌سازی کش DNS</strong>
                   <small>حذف رکوردهای ذخیره‌شده DNS در ویندوز</small>
@@ -1943,49 +2347,144 @@ HTML_UI = r"""<!DOCTYPE html>
   }
 
   async function resetDns() {
+    const button = document.getElementById("resetDnsBtn");
+    if (button && button.disabled) return;
+    if (button) { button.disabled = true; button.textContent = "در حال بازنشانی…"; }
+    notify("در حال بازنشانی تنظیمات DNS…");
     try {
       let result = await window.pywebview.api.reset_dns();
       if (result.pending) {
         notify(result.msg || "در انتظار تأیید ویندوز…");
         result = await waitForPrivilegedDnsResult(result.request_id);
       }
-      if (result.ok) document.getElementById("kpiActive").textContent = "DHCP";
+      if (result.ok) {
+        document.getElementById("kpiActive").textContent = "DHCP";
+        window.pywebview.api.refresh_connection_status();
+      }
       notify(result.msg, !result.ok);
     } catch (error) {
-      notify("بازنشانی DNS انجام نشد؛ درخواست دسترسی مدیر را بررسی کنید", true);
+      notify("بازنشانی DNS انجام نشد؛ دسترسی مدیر ویندوز را بررسی کنید", true);
+    } finally {
+      if (button) { button.disabled = false; button.textContent = "بازنشانی تنظیمات DNS"; }
     }
   }
 
-  function renderConnectionChart(history) {
+  let connectionChartAnimationFrame = 0;
+  let connectionChartCurrentPoints = [];
+  let connectionChartRenderSignature = "";
+
+  function connectionChartPath(points) {
+    if (!points.length) return "";
+    const number = value => Number(value.toFixed(2));
+    let path = "M " + number(points[0].x) + " " + number(points[0].y);
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const previous = points[Math.max(0, index - 1)];
+      const current = points[index];
+      const next = points[index + 1];
+      const afterNext = points[Math.min(points.length - 1, index + 2)];
+      const control1X = current.x + (next.x - previous.x) / 6;
+      const control1Y = current.y + (next.y - previous.y) / 6;
+      const control2X = next.x - (afterNext.x - current.x) / 6;
+      const control2Y = next.y - (afterNext.y - current.y) / 6;
+      path += " C " + number(control1X) + " " + number(control1Y) +
+        ", " + number(control2X) + " " + number(control2Y) +
+        ", " + number(next.x) + " " + number(next.y);
+    }
+    return path;
+  }
+
+  function drawConnectionChart(points) {
+    if (!points.length) return;
     const line = document.getElementById("connectionChartLine");
     const area = document.getElementById("connectionChartArea");
     const last = document.getElementById("connectionChartLast");
+    const firstPoint = points[0];
+    const lastPoint = points[points.length - 1];
+    const path = connectionChartPath(points);
+    line.setAttribute("d", path);
+    area.setAttribute("d", path + " L " + lastPoint.x.toFixed(2) + " 145 L " +
+      firstPoint.x.toFixed(2) + " 145 Z");
+    last.setAttribute("cx", lastPoint.x.toFixed(2));
+    last.setAttribute("cy", lastPoint.y.toFixed(2));
+    last.style.display = "block";
+  }
+
+  function resampleConnectionPoints(points, count) {
+    if (!points.length) return [];
+    if (points.length === 1) return Array.from({length:count}, () => ({x:points[0].x,y:points[0].y}));
+    return Array.from({length:count}, (_, index) => {
+      const position = index * (points.length - 1) / Math.max(1, count - 1);
+      const left = Math.floor(position);
+      const right = Math.min(points.length - 1, left + 1);
+      const amount = position - left;
+      return {
+        x: points[left].x + (points[right].x - points[left].x) * amount,
+        y: points[left].y + (points[right].y - points[left].y) * amount
+      };
+    });
+  }
+
+  function animateConnectionChart(targetPoints) {
+    if (connectionChartAnimationFrame) cancelAnimationFrame(connectionChartAnimationFrame);
+    if (!connectionChartCurrentPoints.length || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      connectionChartCurrentPoints = targetPoints.map(point => ({x:point.x,y:point.y}));
+      drawConnectionChart(connectionChartCurrentPoints);
+      connectionChartAnimationFrame = 0;
+      return;
+    }
+
+    const startPoints = resampleConnectionPoints(connectionChartCurrentPoints, targetPoints.length);
+    const startedAt = performance.now();
+    const duration = 720;
+    const drawFrame = now => {
+      const progress = Math.min(1, (now - startedAt) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      connectionChartCurrentPoints = targetPoints.map((point, index) => ({
+        x: startPoints[index].x + (point.x - startPoints[index].x) * eased,
+        y: startPoints[index].y + (point.y - startPoints[index].y) * eased
+      }));
+      drawConnectionChart(connectionChartCurrentPoints);
+      if (progress < 1) {
+        connectionChartAnimationFrame = requestAnimationFrame(drawFrame);
+      } else {
+        connectionChartAnimationFrame = 0;
+        connectionChartCurrentPoints = targetPoints.map(point => ({x:point.x,y:point.y}));
+      }
+    };
+    connectionChartAnimationFrame = requestAnimationFrame(drawFrame);
+  }
+
+  function renderConnectionChart(history) {
     const empty = document.getElementById("connectionChartEmpty");
     const samples = (Array.isArray(history) ? history : [])
       .filter(point => point && point.latency_ms !== null && point.latency_ms !== undefined &&
         Number.isFinite(Number(point.latency_ms)))
       .slice(-24);
     if (!samples.length) {
-      line.setAttribute("points", "");
-      area.setAttribute("points", "");
-      last.style.display = "none";
+      if (connectionChartAnimationFrame) cancelAnimationFrame(connectionChartAnimationFrame);
+      connectionChartAnimationFrame = 0;
+      connectionChartCurrentPoints = [];
+      connectionChartRenderSignature = "";
+      document.getElementById("connectionChartLine").setAttribute("d", "");
+      document.getElementById("connectionChartArea").setAttribute("d", "");
+      document.getElementById("connectionChartLast").style.display = "none";
       empty.classList.remove("hidden");
       return;
     }
+
+    const signature = samples.map(point =>
+      String(point.timestamp || "") + ":" + String(point.latency_ms)
+    ).join("|");
+    if (signature === connectionChartRenderSignature) return;
+
     const maxLatency = Math.max(50, ...samples.map(point => Number(point.latency_ms)));
-    const points = samples.map((point, index) => {
-      const x = 12 + (index * 776 / Math.max(1, samples.length - 1));
-      const y = 128 - (Math.min(maxLatency, Number(point.latency_ms)) / maxLatency) * 96;
-      return { x, y };
-    });
-    const coordinates = points.map(point => point.x.toFixed(1) + "," + point.y.toFixed(1)).join(" ");
-    line.setAttribute("points", coordinates);
-    area.setAttribute("points", points[0].x.toFixed(1) + ",145 " + coordinates + " " +
-      points[points.length - 1].x.toFixed(1) + ",145");
-    last.setAttribute("cx", points[points.length - 1].x.toFixed(1));
-    last.setAttribute("cy", points[points.length - 1].y.toFixed(1));
-    last.style.display = "block";
+    const targetPoints = samples.map((point, index) => ({
+      x: 12 + (index * 776 / Math.max(1, samples.length - 1)),
+      y: 128 - (Math.min(maxLatency, Number(point.latency_ms)) / maxLatency) * 96
+    }));
+    connectionChartRenderSignature = signature;
     empty.classList.add("hidden");
+    animateConnectionChart(targetPoints);
   }
 
   async function refreshConnectionMonitorUI() {
@@ -2043,7 +2542,7 @@ HTML_UI = r"""<!DOCTYPE html>
 
   function startConnectionMonitorUI() {
     refreshConnectionMonitorUI();
-    if (!connectionPollTimer) connectionPollTimer = setInterval(refreshConnectionMonitorUI, 6000);
+    if (!connectionPollTimer) connectionPollTimer = setInterval(refreshConnectionMonitorUI, 1800);
   }
 
   async function requestConnectionRefresh() {
@@ -2090,11 +2589,18 @@ HTML_UI = r"""<!DOCTYPE html>
   }
 
   async function flushDnsCache() {
+    const button = document.getElementById("flushDnsCacheBtn");
+    if (button && button.disabled) return;
+    if (button) { button.disabled = true; button.classList.add("busy"); }
+    notify("در حال پاک‌سازی کش DNS ویندوز…");
     try {
-      const result = await window.pywebview.api.flush_dns_cache();
+      let result = await window.pywebview.api.flush_dns_cache();
+      if (result.pending) result = await waitForPrivilegedDnsResult(result.request_id);
       notify(result.msg, !result.ok);
     } catch (e) {
-      notify("پاک‌سازی کش DNS انجام نشد", true);
+      notify("پاک‌سازی کش DNS انجام نشد؛ دسترسی مدیر ویندوز را بررسی کنید", true);
+    } finally {
+      if (button) { button.disabled = false; button.classList.remove("busy"); }
     }
   }
 
@@ -2448,7 +2954,7 @@ class Api:
                     "latency_ms": latency, "probe_host": probe_host, "probe_method": probe_method,
                     "updated_at": timestamp, "history": history,
                 }
-            self._connection_stop.wait(6.0)
+            self._connection_stop.wait(3.0)
 
     def capture_native_window_handle(self, title="Nexora Pro"):
         """Cache the native top-level HWND so tray commands can close it on the UI thread."""
@@ -2655,17 +3161,19 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             return {"ok": False, "msg": f"خواندن اطلاعات شبکه ناموفق بود ({type(exc).__name__})"}
 
     def flush_dns_cache(self):
-        """Flush the local Windows DNS resolver cache."""
+        """Flush the local Windows DNS resolver cache through the startup-authorized worker."""
         if sys.platform != "win32":
             return {"ok": False, "msg": "این ابزار فقط در ویندوز در دسترس است"}
-        try:
-            result = run_hidden(["ipconfig", "/flushdns"])
-            if result.returncode == 0:
-                return {"ok": True, "msg": "کش DNS ویندوز با موفقیت پاک‌سازی شد"}
-            return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ دسترسی ویندوز را بررسی کنید"}
-        except Exception as exc:
-            logging.exception("DNS cache flush failed")
-            return {"ok": False, "msg": f"پاک‌سازی کش DNS انجام نشد ({type(exc).__name__})"}
+        if is_admin():
+            try:
+                result = _execute_dns_action({"action": "flush"})
+                if result.get("ok"):
+                    self._connection_refresh_requested.set()
+                return result
+            except Exception as exc:
+                logging.exception("DNS cache flush failed")
+                return {"ok": False, "msg": f"پاک‌سازی کش DNS انجام نشد ({type(exc).__name__})"}
+        return self._launch_privileged_dns_request({"action": "flush"})
 
     def open_network_settings(self):
         """Open the built-in Windows network status page."""
@@ -3055,42 +3563,12 @@ try {{
         return rows
 
     def _launch_privileged_dns_request(self, request: dict):
-        """Request UAC only for a DNS change, leaving the normal UI process unelevated."""
+        """Use the startup-authorized, PID-authenticated worker without prompting again."""
         if sys.platform != "win32":
-            return {"ok": False, "msg": "تغییر DNS با دسترسی مدیر فقط در ویندوز امکان‌پذیر است"}
-        request_id = secrets.token_hex(16)
-        request_dir = Path(USER_DATA_DIR) / "dns_requests"
-        request_dir.mkdir(parents=True, exist_ok=True)
-        request_path, _ = _dns_request_files(request_id)
-        payload = dict(request)
-        payload["created_at"] = time.time()
-        try:
-            request_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-            arguments = ["--apply-dns-request", request_id]
-            if not getattr(sys, "frozen", False):
-                arguments.insert(0, os.path.abspath(__file__))
-            params = subprocess.list2cmdline(arguments)
-            shell32 = ctypes.windll.shell32
-            shell32.ShellExecuteW.restype = ctypes.c_void_p
-            shell32.ShellExecuteW.argtypes = [
-                ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
-                ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int,
-            ]
-            launched = shell32.ShellExecuteW(None, "runas", sys.executable, params, BASE_DIR, 0)
-            if not launched or int(launched) <= 32:
-                request_path.unlink(missing_ok=True)
-                return {"ok": False, "msg": "درخواست دسترسی مدیر تأیید نشد؛ عملیات DNS انجام نشد"}
-        except Exception:
-            logging.exception("Could not start the elevated DNS helper")
-            try:
-                request_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            return {"ok": False, "msg": "باز کردن پنجره دسترسی مدیر ناموفق بود"}
-        return {
-            "ok": True, "pending": True, "request_id": request_id,
-            "msg": "برای تغییر DNS، درخواست دسترسی ویندوز را تأیید کنید",
-        }
+            return {"ok": False, "msg": "ابزارهای مدیریتی DNS فقط در ویندوز در دسترس هستند"}
+        if _DNS_WORKER_START_ERROR:
+            return {"ok": False, "msg": _DNS_WORKER_START_ERROR}
+        return _dns_pipe_exchange(request, timeout_ms=45000)
 
     def get_privileged_dns_result(self, request_id):
         """Poll the short-lived result written by the elevated DNS helper."""
@@ -3124,7 +3602,7 @@ try {{
         return result
 
     def connect_dns(self, name, primary, secondary):
-        if not self._adapter_ready.wait(timeout=8):
+        if not self._adapter_ready.wait(timeout=2.5):
             return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ لحظه‌ای بعد دوباره تلاش کنید"}
         try:
             primary_ip = ipaddress.ip_address(str(primary).strip())
@@ -3145,7 +3623,7 @@ try {{
         return result
 
     def reset_dns(self):
-        if not self._adapter_ready.wait(timeout=8):
+        if not self._adapter_ready.wait(timeout=2.5):
             return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ لحظه‌ای بعد دوباره تلاش کنید"}
         request = {"action": "reset", "adapter": self.adapter}
         if not is_admin():
@@ -3287,10 +3765,15 @@ def start_system_tray(api):
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--apply-dns-request":
         raise SystemExit(apply_privileged_dns_request(sys.argv[2]))
+    if len(sys.argv) >= 4 and sys.argv[1] == "--dns-worker":
+        raise SystemExit(run_privileged_dns_worker(sys.argv[2], sys.argv[3]))
 
     title = "Nexora Pro"
     if not acquire_single_instance(title):
         return
+
+    # Ask for UAC once at startup, but keep the PyWebView/Edge WebView2 host unelevated.
+    start_privileged_dns_worker()
 
     api = None
     try:
