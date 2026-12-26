@@ -41,6 +41,14 @@ jobs:
           if ($source -notmatch 'APP_VERSION = "([0-9.]+)"') { throw "APP_VERSION was not found" }
           if (("v" + $matches[1]) -ne $env:GITHUB_REF_NAME) { throw "APP_VERSION does not match release tag" }
 
+      - name: Validate source and release version consistency
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $source = Get-Content nexora_net_optimizer.py -Raw
+          if ($source -notmatch 'APP_VERSION = "([0-9.]+)"') { throw "APP_VERSION was not found" }
+          if ($matches[1] -ne $version) { throw "APP_VERSION ($($matches[1])) does not match VERSION ($version)" }
+
       - name: Read app version
         id: app_version
         shell: pwsh

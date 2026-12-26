@@ -25,7 +25,7 @@ SetupIconFile=..\assets\nexora.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\assets\nexora.ico
 ; User data is stored in %LOCALAPPDATA%\NexoraPro and remains separate from this install folder.
 
 [Languages]
@@ -54,10 +54,12 @@ Name: "desktopicon"; Description: "ایجاد میانبر روی دسکتاپ";
 
 [Files]
 Source: "..\dist\NexoraPro.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\nexora.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "..\assets\nexora-logo.png"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Nexora Pro"; Filename: "{app}\NexoraPro.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\Nexora Pro"; Filename: "{app}\NexoraPro.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\Nexora Pro"; Filename: "{app}\NexoraPro.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\nexora.ico"
+Name: "{autodesktop}\Nexora Pro"; Filename: "{app}\NexoraPro.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\nexora.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\NexoraPro.exe"; Description: "اجرای Nexora Pro"; Flags: postinstall nowait skipifsilent

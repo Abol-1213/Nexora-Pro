@@ -56,7 +56,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -966,6 +966,12 @@ HTML_UI = r"""<!DOCTYPE html>
   .custom-titlebar { direction: ltr !important; flex-direction: row !important; }
   .custom-titlebar .titlebar-brand { direction: ltr; margin-right: auto; }
   .custom-titlebar .window-actions { direction: ltr; margin-left: auto; }
+  /* v1.1.1 visual polish: full-bleed authentic game art and instant image visibility. */
+  .hero-banner { height: 248px !important; }
+  .hero-banner img { width: 100% !important; height: 100% !important; object-fit: cover !important; object-position: center 42% !important; padding: 0 !important; background: #080b11 !important; opacity: .96 !important; }
+  .hero-backdrop { display: none !important; }
+  .hero-overlay { background: linear-gradient(270deg, rgba(5,6,9,.78), rgba(5,6,9,.34) 48%, rgba(5,6,9,.05)) !important; }
+  .game-item img { object-fit: cover !important; }
   /* Performance profile: retain the dark/gold visual language with cheaper composition. */
   .sidebar, .top, .card { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
   .hero-backdrop { filter: none !important; opacity: .34 !important; transform: none !important; }
@@ -1255,7 +1261,7 @@ HTML_UI = r"""<!DOCTYPE html>
       const fallback = await window.pywebview.api.game_art_fallback(key);
       setArtwork(fallback);
     };
-    setArtwork(g.art);
+    if (g.art) setArtwork(g.art);
     document.getElementById("gameHeroTag").textContent = g.tag;
     document.getElementById("gameHeroTitle").textContent = g.title;
     document.getElementById("serverCount").textContent = g.count;
@@ -1291,8 +1297,8 @@ HTML_UI = r"""<!DOCTYPE html>
         }
       }
     }, 350);
-    if (st.logo) { document.getElementById("appLogo").src = st.logo; document.getElementById("aboutLogo").src = st.logo; document.getElementById("titlebarLogo").src = st.logo; }
-    document.getElementById("aboutVersion").textContent = st.version || "1.0.5";
+    // Logos and the default hero are already embedded in the HTML before the window appears.
+    document.getElementById("aboutVersion").textContent = st.version || APP_VERSION;
     if (st.version) {
       document.getElementById("currentVersion").textContent = st.version;
       document.getElementById("updateStatus").textContent = "نسخه فعلی " + st.version + " نصب شده است.";
@@ -1306,14 +1312,25 @@ HTML_UI = r"""<!DOCTYPE html>
       btn.className = "game-item" + (key === gameKey ? " selected" : "");
       btn.dataset.key = key;
       const img = document.createElement("img");
-      img.src = g.art;
       img.alt = "";
-      img.onerror = async () => { img.onerror = null; img.src = await window.pywebview.api.game_art_fallback(key); };
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.onerror = async () => {
+        img.onerror = null;
+        img.src = await window.pywebview.api.game_art_fallback(key);
+      };
       const label = document.createElement("span");
       label.textContent = g.title;
       btn.append(img, label);
       btn.onclick = () => pickGame(key);
       menu.appendChild(btn);
+      // Do not block dashboard rendering while artwork is transferred.
+      window.pywebview.api.game_art(key).then(art => {
+        if (!art) return;
+        g.art = art;
+        img.src = art;
+        if (gameKey === key) applyGameHero(key);
+      }).catch(() => { img.src = ""; });
     });
     applyGameHero(gameKey);
     refreshNetworkInfo(true);
@@ -1644,12 +1661,16 @@ class Api:
             k: {
                 "title": v["title"],
                 "tag": v["tag"],
-                "art": self.game_arts.get(k, ""),
                 "count": len(v["servers"]),
             }
             for k, v in GAME_DNS.items()
         }
-        return {"adapter": self.adapter, "logo": self.logo, "games": games_meta, "version": APP_VERSION}
+        # Artwork is served only when requested, not copied into the initial state payload.
+        return {"adapter": self.adapter, "games": games_meta, "version": APP_VERSION}
+
+    def game_art(self, key):
+        """Return one already-bundled game image on demand."""
+        return self.game_arts.get(str(key), "")
 
     def network_overview(self):
         """Return read-only adapter, IPv4, gateway, DNS and link information from Windows."""
@@ -2031,6 +2052,36 @@ def acquire_single_instance(title: str) -> bool:
     return True
 
 
+def build_startup_html(api):
+    """Inline first-screen assets and the installed version before WebView's JS bridge starts."""
+    html = HTML_UI
+    logo = api.logo or ""
+    default_art = api.game_arts.get("cs2", "")
+    replacements = {
+        '<img id="titlebarLogo" alt="">':
+            f'<img id="titlebarLogo" src="{logo}" alt="Nexora Pro" decoding="sync">',
+        '<img id="appLogo" class="logo-img" alt="Nexora Pro">':
+            f'<img id="appLogo" class="logo-img" src="{logo}" alt="Nexora Pro" decoding="sync">',
+        '<img id="aboutLogo" alt="Nexora Pro">':
+            f'<img id="aboutLogo" src="{logo}" alt="Nexora Pro" decoding="sync">',
+        '<img id="gameHeroImg" alt="">':
+            f'<img id="gameHeroImg" src="{default_art}" alt="Counter-Strike 2" decoding="sync" fetchpriority="high">',
+    }
+    for old, new in replacements.items():
+        if old not in html:
+            raise RuntimeError(f"Startup HTML placeholder is missing: {old}")
+        html = html.replace(old, new, 1)
+    html = re.sub(r'(id="currentVersion">)[^<]*', rf'\g<1>{APP_VERSION}', html, count=1)
+    html = re.sub(r'(id="aboutVersion">)[^<]*', rf'\g<1>{APP_VERSION}', html, count=1)
+    html = re.sub(
+        r'(id="updateStatus">)[^<]*',
+        rf'\g<1>نسخه فعلی {APP_VERSION} نصب شده است.',
+        html,
+        count=1,
+    )
+    return html
+
+
 def main():
     title = "Nexora Pro"
     if not ensure_admin():
@@ -2039,7 +2090,7 @@ def main():
         return
     init_db()
     api = Api()
-    window = webview.create_window(title, html=HTML_UI, js_api=api, width=1360, height=900, min_size=(1080, 740), resizable=True, frameless=True)
+    window = webview.create_window(title, html=build_startup_html(api), js_api=api, width=1360, height=900, min_size=(1080, 740), resizable=True, frameless=True)
     api.window = window
     window.events.shown += lambda: apply_windows_icon(title)
     webview.start(debug=False)

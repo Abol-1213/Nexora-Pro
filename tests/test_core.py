@@ -25,6 +25,7 @@ class CoreTests(unittest.TestCase):
     def test_version_comparison(self):
         self.assertGreater(app._version_tuple("v1.10.0"), app._version_tuple("1.9.9"))
         self.assertEqual(app._version_tuple("1.0"), (1, 0))
+        self.assertEqual(app.APP_VERSION, (ROOT / "VERSION").read_text(encoding="utf-8").strip())
 
     def test_update_check_detects_new_release_and_checksum_asset(self):
         api = object.__new__(app.Api)
@@ -302,6 +303,53 @@ class CoreTests(unittest.TestCase):
             conn.close()
             self.assertEqual(row[:3], ("legacy@example.com", 1, 1))
             self.assertEqual(row[3:], (0, 0.0))
+
+
+    def test_equal_installed_and_latest_versions_do_not_show_update(self):
+        api = object.__new__(app.Api)
+        release = {
+            "tag_name": "v1.1.1",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "NexoraPro.exe"}, {"name": "NexoraPro.exe.sha256"}],
+            "html_url": "https://github.com/Abol-1213/Nexora-Pro/releases/tag/v1.1.1",
+        }
+        with patch.object(app, "APP_VERSION", "1.1.1"), patch.object(app.Api, "_latest_release", return_value=release):
+            result = api.check_for_updates()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["current_version"], "1.1.1")
+        self.assertEqual(result["latest_version"], "1.1.1")
+        self.assertFalse(result["is_update"])
+
+    def test_initial_state_does_not_transfer_large_image_data_uris(self):
+        state_source = inspect.getsource(app.Api.state)
+        self.assertNotIn('"art": self.game_arts', state_source)
+        self.assertNotIn('"logo": self.logo', state_source)
+        self.assertIn("def game_art(self, key)", inspect.getsource(app.Api.game_art))
+
+    def test_startup_html_embeds_logo_and_default_game_before_webview_ready(self):
+        api = object.__new__(app.Api)
+        api.logo = "data:image/png;base64,LOGO"
+        api.game_arts = {"cs2": "data:image/jpeg;base64,CS2"}
+        html = app.build_startup_html(api)
+        self.assertIn('id="titlebarLogo" src="data:image/png;base64,LOGO"', html)
+        self.assertIn('id="appLogo" class="logo-img" src="data:image/png;base64,LOGO"', html)
+        self.assertIn('id="gameHeroImg" src="data:image/jpeg;base64,CS2"', html)
+        self.assertIn('id="currentVersion">1.1.1', html)
+        self.assertIn('id="aboutVersion">1.1.1', html)
+
+    def test_installer_shortcuts_use_the_bundled_matching_icon_file(self):
+        installer = (ROOT / "installer" / "NexoraPro.iss").read_text(encoding="utf-8")
+        self.assertIn('DestDir: "{app}\\assets"', installer)
+        self.assertIn('IconFilename: "{app}\\assets\\nexora.ico"', installer)
+        self.assertIn('UninstallDisplayIcon={app}\\assets\\nexora.ico', installer)
+
+    def test_only_one_dns_reset_and_one_dns_cache_flush_control_are_present(self):
+        html = app.HTML_UI
+        self.assertEqual(html.count('onclick="resetDns()"'), 1)
+        self.assertEqual(html.count('onclick="flushDnsCache()"'), 1)
+        settings = html[html.index('id="tab-settings"'):html.index('id="tab-about"')]
+        self.assertNotIn('onclick="resetDns()"', settings)
 
     def test_legacy_account_api_endpoints_are_disabled(self):
         for method in ("signup", "resend_otp", "verify_otp", "login", "activate_vip"):
