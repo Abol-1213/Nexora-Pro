@@ -1,4 +1,5 @@
 import importlib.util
+import inspect
 import os
 import sys
 import tempfile
@@ -107,6 +108,29 @@ class CoreTests(unittest.TestCase):
         self.assertIn('id="titlebarLogo"', html)
         self.assertIn('minimize_window()', html)
         self.assertIn('close_window()', html)
+
+    def test_dashboard_sidebar_is_right_aligned_with_vector_icons(self):
+        html = app.HTML_UI
+        self.assertIn('id="mainSidebar"', html)
+        self.assertIn('body { flex-direction: row !important;', html)
+        self.assertIn('direction: rtl !important;', html)
+        self.assertIn('<svg viewBox="0 0 24 24"', html)
+
+    def test_game_hero_keeps_full_artwork_visible_and_bleeds_to_edges(self):
+        html = app.HTML_UI
+        self.assertIn('id="gameHeroBackdrop"', html)
+        self.assertIn('object-fit: contain;', html)
+        self.assertIn('function applyGameHero(key)', html)
+
+    def test_settings_page_has_network_overview_tools_and_diagnostics(self):
+        html = app.HTML_UI
+        for marker in ('networkAdapterName', 'networkLinkSpeed', 'networkIPv4',
+                       'networkGateway', 'networkDns', 'flushDnsCache',
+                       'runNetworkDiagnostics', 'checkUpdateBtn'):
+            self.assertIn(marker, html)
+        self.assertIn('def network_overview(self):', inspect.getsource(app.Api))
+        self.assertIn('def run_network_diagnostics(self):', inspect.getsource(app.Api))
+        self.assertIn('def flush_dns_cache(self):', inspect.getsource(app.Api))
 
     def test_home_dashboard_has_no_vip_promotion_panel(self):
         html = app.HTML_UI

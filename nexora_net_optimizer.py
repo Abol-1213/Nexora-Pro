@@ -56,7 +56,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.8"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
@@ -832,6 +832,148 @@ HTML_UI = r"""<!DOCTYPE html>
     .top { padding: 10px 12px; }
     .update-actions { grid-column: 1; }
   }
+
+  /* NEXORA 1.0.8: consistent RTL layout and premium control-center UI */
+  html, body { direction: rtl !important; }
+  body { flex-direction: row !important; text-align: right; }
+  .sidebar {
+    flex: 0 0 248px; width: 248px; order: 0; direction: rtl;
+    border-right: 0 !important; border-left: 1px solid rgba(250,204,21,.18) !important;
+    padding: 18px 14px; align-items: stretch;
+  }
+  .main { order: 1; min-width: 0; }
+  .brand { direction: rtl; justify-content: flex-start; }
+  .nav {
+    width: 100%; min-height: 52px; display: flex; flex-direction: row;
+    direction: rtl; justify-content: flex-start; align-items: center;
+    gap: 12px; text-align: right; padding: 10px 12px;
+    border: 1px solid transparent; border-radius: 12px;
+  }
+  .nav-icon {
+    width: 36px; height: 36px; flex: 0 0 36px; display: inline-grid;
+    place-items: center; border-radius: 11px; color: #f7d45c;
+    background: linear-gradient(145deg,rgba(250,204,21,.17),rgba(250,204,21,.045));
+    border: 1px solid rgba(250,204,21,.16);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 5px 14px rgba(0,0,0,.18);
+    transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
+  }
+  .nav-icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .nav:hover .nav-icon { transform: translateY(-1px) scale(1.05); box-shadow: 0 0 18px rgba(250,204,21,.16); }
+  .nav.active {
+    color: #ffe58a; background: linear-gradient(105deg,rgba(250,204,21,.16),rgba(250,204,21,.035));
+    border-color: rgba(250,204,21,.22); box-shadow: inset -3px 0 0 var(--gold), 0 8px 22px rgba(0,0,0,.18);
+  }
+  .nav.active .nav-icon { background: linear-gradient(145deg,rgba(250,204,21,.28),rgba(250,204,21,.10)); border-color: rgba(250,204,21,.4); }
+  .top { direction: rtl; }
+  .top > #tabTitle { text-align: right; }
+  .conn-badge { direction: rtl; }
+  .hero-banner { isolation: isolate; height: 205px; background: #0a0c11; }
+  .hero-backdrop {
+    position: absolute; inset: -18px; z-index: 0; pointer-events: none;
+    background-position: center; background-size: cover; background-repeat: no-repeat;
+    filter: blur(20px) brightness(.42) saturate(.82); opacity: .78; transform: scale(1.06);
+  }
+  .hero-banner img {
+    position: relative; z-index: 1; width: 100%; height: 100%;
+    object-fit: contain; object-position: center; padding: 0;
+    background: transparent; transform: none !important;
+  }
+  .hero-banner:hover img { transform: none !important; }
+  .hero-overlay {
+    z-index: 2; direction: rtl;
+    background: linear-gradient(270deg,rgba(5,6,9,.80),rgba(5,6,9,.24) 62%,rgba(5,6,9,.12));
+  }
+  .hero-overlay > div:first-child { text-align: right; }
+  .hero-overlay > div:last-child { text-align: left !important; direction: rtl; }
+  .games-menu { right: 0; left: auto; direction: rtl; }
+  .game-item { direction: rtl; text-align: right; }
+  table { direction: rtl; }
+  input, select, textarea { direction: rtl; text-align: right; }
+
+  .settings-shell { width: 100%; max-width: 1320px; margin: 0 auto; display: grid; gap: 16px; }
+  .settings-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .settings-eyebrow { color: var(--gold); font-size: 10px; font-weight: 900; letter-spacing: 2.2px; margin-bottom: 5px; }
+  .settings-heading .settings-title { margin: 0; font-size: 23px; font-weight: 950; }
+  .settings-heading .settings-description { margin: 5px 0 0; max-width: 740px; }
+  .refresh-network-btn { display: inline-flex; align-items: center; gap: 8px; }
+  .refresh-network-btn svg, .quick-tool svg, .network-stat-icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .network-status-hero {
+    display: flex; justify-content: space-between; align-items: center; gap: 18px;
+    padding: 20px 22px; border-radius: 17px; border: 1px solid rgba(250,204,21,.24);
+    background: radial-gradient(circle at 88% 0%,rgba(250,204,21,.13),transparent 40%),linear-gradient(115deg,rgba(21,25,34,.98),rgba(10,12,17,.98));
+    box-shadow: 0 12px 30px rgba(0,0,0,.2);
+  }
+  .network-status-kicker { color: var(--muted); font-size: 11px; }
+  .network-status-copy h3 { margin: 4px 0; font-size: 19px; font-weight: 900; }
+  .network-status-copy p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.8; }
+  .network-link-state { display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; padding: 9px 14px; border-radius: 999px; background: rgba(52,211,153,.08); border: 1px solid rgba(52,211,153,.22); color: #86efac; font-size: 11px; font-weight: 900; }
+  .network-link-state.offline { background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.22); color: #fca5a5; }
+  .network-state-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px currentColor; }
+  .network-stats-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 11px; }
+  .network-stat-card {
+    min-width: 0; padding: 15px 16px; border-radius: 15px;
+    background: linear-gradient(145deg,rgba(23,26,34,.98),rgba(12,14,19,.98));
+    border: 1px solid rgba(255,255,255,.08); box-shadow: 0 8px 22px rgba(0,0,0,.15);
+  }
+  .network-stat-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; color: var(--gold); background: rgba(250,204,21,.10); border: 1px solid rgba(250,204,21,.12); margin-bottom: 10px; }
+  .network-stat-label { color: var(--muted); font-size: 10px; }
+  .network-stat-value { color: #f8fafc; font-size: 14px; font-weight: 850; margin-top: 5px; overflow-wrap: anywhere; min-height: 22px; }
+  .network-ltr { direction: ltr; text-align: left; font-variant-numeric: tabular-nums; }
+  .settings-content-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px; align-items: stretch; }
+  .settings-panel { min-width: 0; padding: 18px; }
+  .settings-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .settings-panel-title { color: #f8fafc; font-size: 14px; font-weight: 900; }
+  .settings-panel-subtitle { color: var(--muted); font-size: 10px; line-height: 1.7; margin-top: 3px; }
+  .settings-panel-mark { color: rgba(250,204,21,.8); font-size: 9px; letter-spacing: 1.5px; font-weight: 900; border: 1px solid rgba(250,204,21,.17); background: rgba(250,204,21,.06); padding: 6px 9px; border-radius: 8px; }
+  .quick-tools-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; }
+  .quick-tool {
+    min-width: 0; min-height: 126px; display: flex; flex-direction: column; align-items: flex-start;
+    gap: 7px; padding: 12px; border-radius: 12px; cursor: pointer; text-align: right;
+    color: var(--text); background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.075);
+    transition: transform .18s ease,border-color .18s ease,background .18s ease;
+  }
+  .quick-tool:hover { transform: translateY(-2px); border-color: rgba(250,204,21,.33); background: rgba(250,204,21,.045); }
+  .quick-tool-icon { width: 34px; height: 34px; display: grid; place-items: center; color: var(--gold); border-radius: 10px; background: rgba(250,204,21,.10); }
+  .quick-tool strong { font-size: 11px; font-weight: 850; }
+  .quick-tool small { color: var(--muted); font-size: 9px; line-height: 1.7; }
+  .network-mac-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding-top: 13px; margin-top: 14px; color: var(--muted); font-size: 10px; }
+  .network-mac-row strong { color: #dbe3ee; font-size: 10px; }
+  .diagnostics-panel { display: flex; flex-direction: column; }
+  .diagnostics-start-btn { white-space: nowrap; padding: 8px 12px; font-size: 11px; }
+  .diagnostics-note { color: var(--muted); font-size: 10px; line-height: 1.8; margin: -4px 0 12px; }
+  .diagnostics-summary { color: var(--gold); font-size: 11px; font-weight: 800; border-radius: 10px; padding: 10px 12px; background: rgba(250,204,21,.06); border: 1px solid rgba(250,204,21,.12); }
+  .diagnostics-results { display: grid; gap: 7px; margin-top: 10px; }
+  .diagnostics-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.055); }
+  .diagnostics-node { display: grid; gap: 2px; min-width: 0; }
+  .diagnostics-node strong { color: #e5e7eb; font-size: 10px; }
+  .diagnostics-node small { color: var(--muted); font-size: 9px; direction: ltr; text-align: right; }
+  .diagnostics-value { color: var(--gold); font-size: 11px; font-weight: 900; direction: ltr; white-space: nowrap; }
+  .diagnostics-loss { color: var(--muted); font-size: 9px; white-space: nowrap; }
+  .diagnostics-empty { color: var(--muted); font-size: 10px; padding: 12px; text-align: center; border: 1px dashed rgba(255,255,255,.12); border-radius: 10px; }
+  .settings-update-panel { padding: 18px; }
+  .settings-update-content { display: grid; grid-template-columns: minmax(120px,.32fr) minmax(0,1fr); gap: 12px; align-items: stretch; }
+  .settings-version-box { padding: 14px; border: 1px solid var(--line); border-radius: 13px; background: rgba(255,255,255,.025); display: flex; flex-direction: column; justify-content: center; }
+  .settings-version-box .settings-version { font-size: 22px; }
+  .settings-update-content .update-card { grid-template-columns: auto minmax(0,1fr); }
+  .settings-update-content .update-actions { grid-column: 1 / -1; }
+  .settings-update-content .download-progress { grid-column: 1 / -1; }
+  .settings-update-content .update-status { overflow-wrap: anywhere; }
+  .settings-shell .btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  @media (max-width: 1100px) {
+    .sidebar { flex-basis: 210px; width: 210px; }
+    .network-stats-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .settings-content-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 760px) {
+    body { min-width: 0; }
+    .sidebar { flex-basis: 180px; width: 180px; }
+    .network-status-hero { align-items: flex-start; flex-direction: column; }
+    .quick-tools-grid { grid-template-columns: 1fr; }
+    .quick-tool { min-height: 0; flex-direction: row; align-items: center; }
+    .quick-tool small { margin-right: auto; max-width: 45%; }
+    .settings-update-content { grid-template-columns: 1fr; }
+  }
+
 </style>
 </head>
 <body>
@@ -843,7 +985,7 @@ HTML_UI = r"""<!DOCTYPE html>
       <button class="window-action close" title="بستن" onclick="window.pywebview.api.close_window()">×</button>
     </div>
   </div>
-  <aside class="sidebar">
+  <aside class="sidebar" id="mainSidebar">
     <div class="brand">
       <img id="appLogo" class="logo-img" alt="Nexora Pro">
       <div>
@@ -851,9 +993,18 @@ HTML_UI = r"""<!DOCTYPE html>
         <div style="font-size:11px;color:var(--muted);">Game DNS Hub</div>
       </div>
     </div>
-    <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)"><span class="nav-icon">⌘</span> DNS بازی‌ها</button>
-    <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)"><span class="nav-icon">⚙</span> تنظیمات</button>
-    <button class="nav" data-title="درباره برنامه" onclick="openTab('about', this)"><span class="nav-icon">ⓘ</span> درباره برنامه</button>
+    <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)">
+      <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5h11a4 4 0 0 1 3.8 5.2l-.7 2.2a2.5 2.5 0 0 1-4.1 1.1L14.7 16h-5.4l-1.8 2a2.5 2.5 0 0 1-4.1-1.1l-.7-2.2a4 4 0 0 1 3.8-5.2Z"/><path d="M8 12v4M6 14h4M16.5 13.2h.01M18.5 15.4h.01"/></svg></span>
+      <span>DNS بازی‌ها</span>
+    </button>
+    <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)">
+      <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.7a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6Z"/><path d="m19.4 15 .1.1a1.7 1.7 0 0 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 0 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 0 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 0 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 0 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V2.9a1.7 1.7 0 0 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 0 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 0 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2 2.9Z"/></svg></span>
+      <span>تنظیمات</span>
+    </button>
+    <button class="nav" data-title="درباره برنامه" onclick="openTab('about', this)">
+      <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg></span>
+      <span>درباره برنامه</span>
+    </button>
   </aside>
 
   <section class="main">
@@ -868,6 +1019,7 @@ HTML_UI = r"""<!DOCTYPE html>
     <div class="body">
       <div id="tab-games" class="page active">
         <div class="hero-banner">
+          <div class="hero-backdrop" id="gameHeroBackdrop" aria-hidden="true"></div>
           <img id="gameHeroImg" alt="">
           <div class="hero-overlay">
             <div>
@@ -920,39 +1072,136 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
 
       <div id="tab-settings" class="page">
-        <div class="settings-grid">
-          <div class="card card-pad settings-main-card">
-            <div class="settings-title">تنظیمات برنامه</div>
-            <div class="settings-description">نسخهٔ فعلی را بررسی کنید و به‌روزرسانی‌های جدید را مستقیماً از داخل برنامه دریافت کنید.</div>
-            <div class="settings-version-row">
-              <div>
-                <div class="settings-label">نسخهٔ نصب‌شده</div>
-                <div class="settings-version" id="currentVersion">1.0.1</div>
-              </div>
+        <div class="settings-shell">
+          <div class="settings-heading">
+            <div>
+              <div class="settings-eyebrow">NEXORA CONTROL CENTER</div>
+              <div class="settings-title">مرکز کنترل شبکه</div>
+              <div class="settings-description">وضعیت اتصال را ببینید، مشکلات رایج را بررسی کنید و ابزارهای نگهداری شبکه را در دسترس داشته باشید.</div>
             </div>
-            <div class="update-card">
-              <div class="update-icon">↻</div>
-              <div class="update-copy">
-                <div class="update-title">بررسی نسخه جدید</div>
-                <div class="update-status" id="updateStatus">برای بررسی به‌روزرسانی، دکمه را انتخاب کنید.</div>
-              </div>
-              <div class="update-actions">
-                <button id="checkUpdateBtn" class="btn btn-gold" onclick="checkForUpdates(false)">بررسی نسخه جدید</button>
-                <button id="downloadUpdateBtn" class="btn" style="display:none;" onclick="downloadUpdate()">دانلود به‌روزرسانی</button>
-              </div>
-              <div id="downloadProgress" class="download-progress" style="display:none;">
-                <div class="download-progress-head"><strong>به‌روزرسانی NEXORA PRO</strong><span id="downloadProgressPercent">0%</span></div>
-                <div class="download-progress-track"><div id="downloadProgressFill" class="download-progress-fill"></div></div>
-                <div id="downloadProgressDetail" class="download-progress-detail">در انتظار دانلود…</div>
-              </div>
+            <button class="btn refresh-network-btn" onclick="refreshNetworkInfo(false)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg>
+              تازه‌سازی وضعیت
+            </button>
+          </div>
+
+          <div class="network-status-hero">
+            <div class="network-status-copy">
+              <div class="network-status-kicker">وضعیت کارت شبکه</div>
+              <h3 id="networkAdapterName">در حال دریافت اطلاعات…</h3>
+              <p>اطلاعات از تنظیمات فعلی ویندوز خوانده می‌شود و تغییری در اتصال ایجاد نمی‌کند.</p>
+            </div>
+            <div class="network-link-state" id="networkLinkState">
+              <span class="network-state-dot"></span>
+              <span id="networkLinkText">در حال بررسی</span>
             </div>
           </div>
+
+          <div class="network-stats-grid">
+            <div class="network-stat-card">
+              <div class="network-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M5 8V5h14v3M5 8v11h14V8M8 12h8M8 15h5"/></svg></div>
+              <div class="network-stat-label">سرعت اتصال</div>
+              <div class="network-stat-value" id="networkLinkSpeed">—</div>
+            </div>
+            <div class="network-stat-card">
+              <div class="network-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4M12 3.5a13 13 0 0 1 0 17M12 3.5a13 13 0 0 0 0 17"/></svg></div>
+              <div class="network-stat-label">آدرس IPv4</div>
+              <div class="network-stat-value network-ltr" id="networkIPv4">—</div>
+            </div>
+            <div class="network-stat-card">
+              <div class="network-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 10h5v10h6V10h5l-8-7Z"/></svg></div>
+              <div class="network-stat-label">دروازه پیش‌فرض</div>
+              <div class="network-stat-value network-ltr" id="networkGateway">—</div>
+            </div>
+            <div class="network-stat-card">
+              <div class="network-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="2"/></svg></div>
+              <div class="network-stat-label">DNS فعلی</div>
+              <div class="network-stat-value network-ltr" id="networkDns">—</div>
+            </div>
+          </div>
+
+          <div class="settings-content-grid">
+            <section class="card settings-panel">
+              <div class="settings-panel-heading">
+                <div>
+                  <div class="settings-panel-title">ابزارهای سریع</div>
+                  <div class="settings-panel-subtitle">عملیات کاربردی برای نگهداری اتصال ویندوز</div>
+                </div>
+                <span class="settings-panel-mark">TOOLS</span>
+              </div>
+              <div class="quick-tools-grid">
+                <button class="quick-tool" onclick="flushDnsCache()">
+                  <span class="quick-tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M6 7l1 13h10l1-13M9 7V4h6v3M9 11v5M15 11v5"/></svg></span>
+                  <strong>پاک‌سازی کش DNS</strong>
+                  <small>حذف رکوردهای ذخیره‌شده DNS در ویندوز</small>
+                </button>
+                <button class="quick-tool" onclick="resetDns()">
+                  <span class="quick-tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 1-2.4-5.7L20 8"/><path d="M20 3v5h-5"/></svg></span>
+                  <strong>بازگشت DNS به خودکار</strong>
+                  <small>بازگرداندن دریافت DNS از مودم یا روتر</small>
+                </button>
+                <button class="quick-tool" onclick="openWindowsNetworkSettings()">
+                  <span class="quick-tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9h10M7 12h6"/></svg></span>
+                  <strong>تنظیمات شبکه ویندوز</strong>
+                  <small>باز کردن صفحه مدیریت اتصال در ویندوز</small>
+                </button>
+              </div>
+              <div class="network-mac-row"><span>آدرس سخت‌افزاری کارت شبکه</span><strong class="network-ltr" id="networkMacAddress">—</strong></div>
+            </section>
+
+            <section class="card settings-panel diagnostics-panel">
+              <div class="settings-panel-heading">
+                <div>
+                  <div class="settings-panel-title">عیب‌یابی اتصال</div>
+                  <div class="settings-panel-subtitle">سنجش پاسخ چند مقصد عمومی با درخواست ICMP</div>
+                </div>
+                <button id="runDiagnosticsBtn" class="btn btn-gold diagnostics-start-btn" onclick="runNetworkDiagnostics()">شروع عیب‌یابی</button>
+              </div>
+              <div class="diagnostics-note">این تست کیفیت پاسخ به آدرس‌های مقصد را می‌سنجد؛ نتیجه آن لزوماً معادل پینگ سرور بازی نیست.</div>
+              <div class="diagnostics-summary" id="diagnosticsSummary">برای بررسی وضعیت، شروع عیب‌یابی را انتخاب کنید.</div>
+              <div class="diagnostics-results" id="diagnosticsResults">
+                <div class="diagnostics-empty">نتایج تست پس از اجرا در این قسمت نمایش داده می‌شوند.</div>
+              </div>
+            </section>
+          </div>
+
+          <section class="card settings-update-panel">
+            <div class="settings-panel-heading">
+              <div>
+                <div class="settings-panel-title">به‌روزرسانی NEXORA PRO</div>
+                <div class="settings-panel-subtitle">دریافت نسخه‌های جدید و اصلاحات امنیتی مستقیماً از داخل برنامه</div>
+              </div>
+              <span class="settings-panel-mark">APP UPDATE</span>
+            </div>
+            <div class="settings-update-content">
+              <div class="settings-version-box">
+                <div class="settings-label">نسخه نصب‌شده</div>
+                <div class="settings-version" id="currentVersion">1.0.8</div>
+              </div>
+              <div class="update-card">
+                <div class="update-icon">↻</div>
+                <div class="update-copy">
+                  <div class="update-title">بررسی نسخه جدید</div>
+                  <div class="update-status" id="updateStatus">برای بررسی به‌روزرسانی، دکمه را انتخاب کنید.</div>
+                </div>
+                <div class="update-actions">
+                  <button id="checkUpdateBtn" class="btn btn-gold" onclick="checkForUpdates(false)">بررسی نسخه جدید</button>
+                  <button id="downloadUpdateBtn" class="btn" style="display:none;" onclick="downloadUpdate()">دانلود به‌روزرسانی</button>
+                </div>
+                <div id="downloadProgress" class="download-progress" style="display:none;">
+                  <div class="download-progress-head"><strong>به‌روزرسانی NEXORA PRO</strong><span id="downloadProgressPercent">0%</span></div>
+                  <div class="download-progress-track"><div id="downloadProgressFill" class="download-progress-fill"></div></div>
+                  <div id="downloadProgressDetail" class="download-progress-detail">در انتظار دانلود…</div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
       <div id="tab-about" class="page">
         <div class="card card-pad about-card">
           <div class="about-brand"><img id="aboutLogo" alt="Nexora Pro"><div><div class="about-title">NEXORA PRO</div><div class="about-subtitle">GAME NETWORK COMPANION</div></div></div>
-          <div class="about-version">نسخه <strong id="aboutVersion">1.0.6</strong></div>
+          <div class="about-version">نسخه <strong id="aboutVersion">1.0.8</strong></div>
           <p>نکسورا پرو ابزاری برای مدیریت تنظیمات DNS و سنجش پاسخ شبکه است.</p>
           <div class="about-grid">
             <div class="stat-tile"><strong>مدیریت DNS</strong><span>تنظیم و بازنشانی DNS کارت شبکه</span></div>
@@ -1002,8 +1251,17 @@ HTML_UI = r"""<!DOCTYPE html>
     if (!g) return;
     document.getElementById("selectedGameLabel").textContent = g.title;
     const hero = document.getElementById("gameHeroImg");
-    hero.onerror = async () => { hero.onerror = null; hero.src = await window.pywebview.api.game_art_fallback(key); };
-    hero.src = g.art;
+    const backdrop = document.getElementById("gameHeroBackdrop");
+    const setArtwork = (src) => {
+      hero.src = src;
+      backdrop.style.backgroundImage = 'url("' + String(src).replace(/"/g, "%22") + '")';
+    };
+    hero.onerror = async () => {
+      hero.onerror = null;
+      const fallback = await window.pywebview.api.game_art_fallback(key);
+      setArtwork(fallback);
+    };
+    setArtwork(g.art);
     document.getElementById("gameHeroTag").textContent = g.tag;
     document.getElementById("gameHeroTitle").textContent = g.title;
     document.getElementById("serverCount").textContent = g.count;
@@ -1044,6 +1302,7 @@ HTML_UI = r"""<!DOCTYPE html>
       menu.appendChild(btn);
     });
     applyGameHero(gameKey);
+    refreshNetworkInfo(true);
   }
 
   function renderTable(targetId, rows, vip) {
@@ -1124,6 +1383,100 @@ HTML_UI = r"""<!DOCTYPE html>
     const r = await window.pywebview.api.reset_dns();
     if (r.ok) document.getElementById("kpiActive").textContent = "DHCP";
     notify(r.msg, !r.ok);
+  }
+
+  async function refreshNetworkInfo(silent = false) {
+    const button = document.querySelector(".refresh-network-btn");
+    if (button) button.disabled = true;
+    try {
+      const info = await window.pywebview.api.network_overview();
+      if (!info || !info.ok) {
+        if (!silent) notify((info && info.msg) || "اطلاعات شبکه دریافت نشد", true);
+        document.getElementById("networkLinkText").textContent = "نامشخص";
+        document.getElementById("networkLinkState").classList.add("offline");
+        return;
+      }
+      document.getElementById("networkAdapterName").textContent = info.adapter || "کارت شبکه";
+      document.getElementById("networkLinkSpeed").textContent = info.link_speed || "نامشخص";
+      document.getElementById("networkIPv4").textContent = info.ipv4 || "دریافت نشد";
+      document.getElementById("networkGateway").textContent = info.gateway || "دریافت نشد";
+      document.getElementById("networkDns").textContent = info.dns || "خودکار / نامشخص";
+      document.getElementById("networkMacAddress").textContent = info.mac_address || "نامشخص";
+      document.getElementById("connText").textContent = info.adapter || "شبکه";
+      const up = String(info.status || "").toLowerCase() === "up";
+      document.getElementById("networkLinkText").textContent = up ? "متصل" : "غیرفعال";
+      document.getElementById("networkLinkState").classList.toggle("offline", !up);
+      if (!silent) notify("اطلاعات شبکه به‌روزرسانی شد");
+    } catch (e) {
+      if (!silent) notify("دریافت اطلاعات شبکه ناموفق بود", true);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function flushDnsCache() {
+    try {
+      const result = await window.pywebview.api.flush_dns_cache();
+      notify(result.msg, !result.ok);
+    } catch (e) {
+      notify("پاک‌سازی کش DNS انجام نشد", true);
+    }
+  }
+
+  async function openWindowsNetworkSettings() {
+    try {
+      const result = await window.pywebview.api.open_network_settings();
+      if (!result.ok) notify(result.msg, true);
+    } catch (e) {
+      notify("باز کردن تنظیمات شبکه ویندوز ناموفق بود", true);
+    }
+  }
+
+  async function runNetworkDiagnostics() {
+    const button = document.getElementById("runDiagnosticsBtn");
+    const summary = document.getElementById("diagnosticsSummary");
+    const results = document.getElementById("diagnosticsResults");
+    button.disabled = true;
+    button.textContent = "در حال بررسی…";
+    summary.textContent = "در حال سنجش پاسخ مقصدهای منتخب…";
+    results.innerHTML = '<div class="diagnostics-empty">در حال اجرای تست‌های شبکه…</div>';
+    try {
+      const response = await window.pywebview.api.run_network_diagnostics();
+      if (!response || !response.ok) {
+        summary.textContent = (response && response.msg) || "اجرای عیب‌یابی ناموفق بود";
+        return;
+      }
+      const rows = response.tests || [];
+      const reachable = rows.filter(row => Number(row.loss) < 100);
+      summary.textContent = reachable.length + " مقصد از " + rows.length + " مقصد پاسخ داده‌اند.";
+      results.innerHTML = "";
+      rows.forEach(row => {
+        const line = document.createElement("div");
+        line.className = "diagnostics-row";
+        const node = document.createElement("div");
+        node.className = "diagnostics-node";
+        const name = document.createElement("strong");
+        name.textContent = row.name;
+        const ip = document.createElement("small");
+        ip.textContent = row.ip;
+        node.append(name, ip);
+        const latency = document.createElement("span");
+        latency.className = "diagnostics-value";
+        latency.textContent = Number(row.loss) >= 100 ? "بدون پاسخ" : Number(row.avg).toFixed(1) + " ms";
+        const loss = document.createElement("span");
+        loss.className = "diagnostics-loss";
+        loss.textContent = "Packet loss: " + Number(row.loss) + "%";
+        line.append(node, latency, loss);
+        results.appendChild(line);
+      });
+      if (!rows.length) results.innerHTML = '<div class="diagnostics-empty">نتیجه‌ای دریافت نشد.</div>';
+    } catch (e) {
+      summary.textContent = "اجرای عیب‌یابی ناموفق بود؛ دوباره تلاش کنید.";
+      results.innerHTML = '<div class="diagnostics-empty">ارتباط با بخش عیب‌یابی برقرار نشد.</div>';
+    } finally {
+      button.disabled = false;
+      button.textContent = "شروع عیب‌یابی";
+    }
   }
 
   async function checkForUpdates(silent = false) {
@@ -1241,6 +1594,90 @@ class Api:
             for k, v in GAME_DNS.items()
         }
         return {"adapter": self.adapter, "logo": self.logo, "games": games_meta, "version": APP_VERSION}
+
+    def network_overview(self):
+        """Return read-only adapter, IPv4, gateway, DNS and link information from Windows."""
+        try:
+            safe_name = str(self.adapter or "").replace("'", "''")
+            script = f"""
+$ErrorActionPreference = 'SilentlyContinue'
+$name = '{safe_name}'
+$adapter = Get-NetAdapter -Name $name -ErrorAction SilentlyContinue
+if (-not $adapter) {{
+    $adapter = Get-NetAdapter | Where-Object {{$_.Status -eq 'Up'}} | Select-Object -First 1
+}}
+if (-not $adapter) {{
+    [pscustomobject]@{{ ok = $false; msg = 'No network adapter found' }} | ConvertTo-Json -Compress
+    exit 0
+}}
+$config = Get-NetIPConfiguration -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue
+$ipv4 = @($config.IPv4Address | ForEach-Object {{$_.IPAddress}} | Where-Object {{$_}})
+$gateway = @($config.IPv4DefaultGateway | ForEach-Object {{$_.NextHop}} | Where-Object {{$_}})
+$dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue | ForEach-Object {{$_.ServerAddresses}} | Where-Object {{$_}} | Select-Object -Unique)
+[pscustomobject]@{{
+    ok = $true
+    adapter = [string]$adapter.Name
+    status = [string]$adapter.Status
+    link_speed = [string]$adapter.LinkSpeed
+    mac_address = [string]$adapter.MacAddress
+    ipv4 = ($ipv4 -join ', ')
+    gateway = ($gateway -join ', ')
+    dns = ($dns -join ', ')
+}} | ConvertTo-Json -Compress
+"""
+            result = run_hidden(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+            if result.returncode != 0 or not result.stdout.strip():
+                return {"ok": False, "msg": "خواندن اطلاعات کارت شبکه از ویندوز ناموفق بود"}
+            data = json.loads(result.stdout.strip())
+            if data.get("ok"):
+                self.adapter = data.get("adapter") or self.adapter
+            return data
+        except Exception as exc:
+            logging.exception("Network overview failed")
+            return {"ok": False, "msg": f"خواندن اطلاعات شبکه ناموفق بود ({type(exc).__name__})"}
+
+    def flush_dns_cache(self):
+        """Flush the local Windows DNS resolver cache."""
+        if sys.platform != "win32":
+            return {"ok": False, "msg": "این ابزار فقط در ویندوز در دسترس است"}
+        try:
+            result = run_hidden(["ipconfig", "/flushdns"])
+            if result.returncode == 0:
+                return {"ok": True, "msg": "کش DNS ویندوز با موفقیت پاک‌سازی شد"}
+            return {"ok": False, "msg": "پاک‌سازی کش DNS ناموفق بود؛ دسترسی ویندوز را بررسی کنید"}
+        except Exception as exc:
+            logging.exception("DNS cache flush failed")
+            return {"ok": False, "msg": f"پاک‌سازی کش DNS انجام نشد ({type(exc).__name__})"}
+
+    def open_network_settings(self):
+        """Open the built-in Windows network status page."""
+        if sys.platform != "win32":
+            return {"ok": False, "msg": "این قابلیت فقط در ویندوز در دسترس است"}
+        try:
+            os.startfile("ms-settings:network-status")
+            return {"ok": True, "msg": "تنظیمات شبکه ویندوز باز شد"}
+        except Exception as exc:
+            logging.exception("Could not open Windows network settings")
+            return {"ok": False, "msg": f"باز کردن تنظیمات شبکه ناموفق بود ({type(exc).__name__})"}
+
+    def run_network_diagnostics(self):
+        """Measure ICMP response to public resolver IPs; this is not a game-server route test."""
+        targets = [
+            ("Cloudflare", "1.1.1.1"),
+            ("Google DNS", "8.8.8.8"),
+            ("Quad9", "9.9.9.9"),
+        ]
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+                metrics = list(executor.map(lambda target: ping_ip(target[1], 4), targets))
+            rows = [
+                {"name": name, "ip": ip, **metric}
+                for (name, ip), metric in zip(targets, metrics)
+            ]
+            return {"ok": True, "tests": rows}
+        except Exception as exc:
+            logging.exception("Network diagnostics failed")
+            return {"ok": False, "msg": f"عیب‌یابی شبکه ناموفق بود ({type(exc).__name__})"}
 
     def _latest_release(self):
         request = urllib.request.Request(
