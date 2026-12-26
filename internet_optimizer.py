@@ -506,7 +506,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
         public_good = [row for row in public_dns_metrics if row.get("ok") and row.get("rcode") == 0]
         configured_latency = min((float(row["latency_ms"]) for row in configured_good), default=None)
         best_public = min(public_good, key=lambda row: float(row["latency_ms"]), default=None)
-        current_dns_problem = not configured_good or (configured_latency is not None and configured_latency >= 250.0)
+        current_dns_problem = not configured_good or (configured_latency is not None and configured_latency >= 150.0)
 
         recommendation = None
         if best_public:
@@ -555,7 +555,10 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
                 ),
                 "action": "dns" if recommendation else "",
             })
-            recommendations.append("در صورت تأیید، می‌توانید DNS آزمایش‌شدهٔ سریع‌تر را جایگزین کنید. این کار بیشتر روی بازشدن نام دامنه و شروع اتصال اثر دارد، نه پینگِ جریان بازی که از قبل برقرار شده است.")
+            if recommendation:
+                recommendations.append("یک جفت DNS جایگزین در همین اسکن پاسخ معتبر و سریع‌تری داد؛ فقط پس از تأیید شما جایگزین می‌شود. این کار بیشتر روی بازشدن نام دامنه و شروع اتصال اثر دارد، نه پینگِ جریان بازی که از قبل برقرار شده است.")
+            else:
+                recommendations.append("DNS فعلی کند یا بی‌پاسخ بود، اما هیچ جفت DNS جایگزین در این اسکن به‌اندازهٔ کافی پاسخ معتبر نداد؛ برنامه IP حدسی پیشنهاد نمی‌کند. سرویس DNS شبکه یا محدودیت UDP/53 را بررسی کنید.")
         elif recommendation:
             recommendations.append(f"{recommendation['name']} در تست فعلی از DNS تنظیم‌شده سریع‌تر پاسخ داد؛ تغییر آن اختیاری است و ممکن است روی DNS سفارشی شبکه اثر بگذارد.")
 
