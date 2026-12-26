@@ -254,7 +254,7 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
         }
         tcp = {
             "1.1.1.1": {"host": "1.1.1.1", "port": 443, "reachable": False, "latency_ms": None},
-            "8.8.8.8": {"host": "8.8.8.8", "port": 443, "reachable": False, "latency_ms": None},
+            "9.9.9.9": {"host": "9.9.9.9", "port": 443, "reachable": False, "latency_ms": None},
         }
         optimizer = self._build_optimizer(ping_map=no_reply, tcp_map=tcp)
         result = optimizer.diagnose({
@@ -274,7 +274,7 @@ Reply from 9.9.9.9: bytes=32 time=23ms TTL=55
         }
         tcp = {
             "1.1.1.1": {"host": "1.1.1.1", "port": 443, "reachable": False, "latency_ms": None},
-            "8.8.8.8": {"host": "8.8.8.8", "port": 443, "reachable": False, "latency_ms": None},
+            "9.9.9.9": {"host": "9.9.9.9", "port": 443, "reachable": False, "latency_ms": None},
         }
         optimizer = self._build_optimizer(ping_map=ping_map, tcp_map=tcp)
         result = optimizer.diagnose({
