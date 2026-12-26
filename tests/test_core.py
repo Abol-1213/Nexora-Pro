@@ -177,17 +177,17 @@ class CoreTests(unittest.TestCase):
 
     def test_dns_cache_flush_requires_admin_and_uses_a_short_timeout(self):
         api = object.__new__(app.Api)
-        with patch.object(app.sys, "platform", "win32"), \\
-             patch.object(app, "is_admin", return_value=False), \\
-             patch.object(app, "run_hidden") as runner:
-            denied = api.flush_dns_cache()
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app, "is_admin", return_value=False):
+                with patch.object(app, "run_hidden") as runner:
+                    denied = api.flush_dns_cache()
         self.assertFalse(denied["ok"])
         runner.assert_not_called()
 
-        with patch.object(app.sys, "platform", "win32"), \\
-             patch.object(app, "is_admin", return_value=True), \\
-             patch.object(app, "run_hidden", return_value=MagicMock(returncode=0)) as runner:
-            success = api.flush_dns_cache()
+        with patch.object(app.sys, "platform", "win32"):
+            with patch.object(app, "is_admin", return_value=True):
+                with patch.object(app, "run_hidden", return_value=MagicMock(returncode=0)) as runner:
+                    success = api.flush_dns_cache()
         self.assertTrue(success["ok"])
         runner.assert_called_once_with(["ipconfig", "/flushdns"], timeout=5)
 
@@ -197,9 +197,9 @@ class CoreTests(unittest.TestCase):
         api._adapter_ready.set()
         api.adapter = "Wi-Fi"
         api._connection_refresh_requested = threading.Event()
-        with patch.object(app, "is_admin", return_value=True), \\
-             patch.object(app, "_execute_dns_action", return_value={"ok": True, "msg": "ok"}) as execute:
-            result = api.reset_dns()
+        with patch.object(app, "is_admin", return_value=True):
+            with patch.object(app, "_execute_dns_action", return_value={"ok": True, "msg": "ok"}) as execute:
+                result = api.reset_dns()
         self.assertTrue(result["ok"])
         execute.assert_called_once_with({"action": "reset", "adapter": "Wi-Fi"})
         self.assertTrue(api._connection_refresh_requested.is_set())
