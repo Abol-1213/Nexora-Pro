@@ -19,7 +19,7 @@ pip install -r requirements.txt
 python nexora_net_optimizer.py
 ```
 
-Run the app normally. Windows requests administrator approval automatically only when you apply or reset DNS settings; you do not need to launch the whole app as administrator.
+On Windows, the app requests administrator approval once at startup. The elevated process creates the UI and starts background monitoring only after UAC approval, so DNS changes and cache flushing run directly without spawning a second helper or showing another prompt. If the approval is cancelled, the app exits without partially initializing its UI or background workers.
 
 ## SMTP / OTP setup
 
@@ -31,7 +31,7 @@ Port 465 uses implicit SSL; port 587 uses STARTTLS. Actual delivery depends on v
 
 Download `NexoraPro-Setup.exe` from the GitHub Actions artifact or a GitHub Release and run it. The installer provides a welcome page, installation-folder selection, Start Menu shortcut, optional desktop shortcut, and a finish page with an optional launch action. It installs per-user under `%LOCALAPPDATA%\\Programs\\Nexora Pro` and does not require administrator rights to install.
 
-The app starts normally without administrator privileges. Windows asks for administrator approval only when you apply or reset DNS settings; this is handled by a small one-shot helper while the main window stays open. Closing the main window with its X button or Alt+F4 hides it to the notification area; choose **Exit** from the Nexora tray menu to quit completely. Exit posts a native Windows close message to the WebView2 window, then stops the tray and network workers and releases the single-instance lock.
+The app requests administrator approval through Windows UAC at startup. Once approved, the main process performs DNS changes and cache cleanup directly; no separate elevation prompt is needed for each tool. Closing the main window with its X button or Alt+F4 hides it to the notification area; choose **Exit** from the Nexora tray menu to quit completely. Exit posts a native Windows close message to the WebView2 window, then stops the tray and network workers and releases the single-instance lock.
 
 ## Online updates
 
