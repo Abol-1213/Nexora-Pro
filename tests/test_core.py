@@ -530,14 +530,20 @@ class CoreTests(unittest.TestCase):
         api._allow_exit = False
         api._connection_stop = threading.Event()
         api._connection_refresh_requested = threading.Event()
+        api._shutdown_lock = threading.Lock()
+        api._shutdown_started = False
+        api._tray_thread = None
+        api._background_threads = []
         api.close_window()
         api.window.hide.assert_called_once()
         api.window.destroy.assert_not_called()
         api.exit_application()
-        api.tray_icon.stop.assert_called_once()
+        api.tray_icon.stop.assert_not_called()
         api.window.destroy.assert_called_once()
         self.assertTrue(api._allow_exit)
         self.assertTrue(api._connection_stop.is_set())
+        api.shutdown()
+        api.tray_icon.stop.assert_called_once()
 
     def test_tray_exit_posts_native_close_without_cross_thread_webview_destroy(self):
         api = object.__new__(app.Api)
@@ -553,7 +559,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(api._connection_stop.is_set())
         api._post_native_window_close.assert_called_once()
         api.window.destroy.assert_not_called()
-        api.tray_icon.stop.assert_called_once()
+        api.tray_icon.stop.assert_not_called()
 
     def test_tray_exit_can_retry_if_windows_does_not_accept_the_first_close_message(self):
         api = object.__new__(app.Api)
@@ -570,7 +576,7 @@ class CoreTests(unittest.TestCase):
             api.tray_icon.stop.assert_not_called()
             self.assertTrue(api.exit_application())
         self.assertTrue(api._connection_stop.is_set())
-        api.tray_icon.stop.assert_called_once()
+        api.tray_icon.stop.assert_not_called()
         self.assertEqual(api._post_native_window_close.call_count, 2)
 
     def test_release_single_instance_closes_the_mutex_handle(self):
