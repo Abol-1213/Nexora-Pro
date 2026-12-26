@@ -1,8 +1,8 @@
 # Nexora Pro
 
-Nexora Pro is a Windows desktop utility with a PyWebView interface for DNS configuration, ICMP measurements, connection diagnostics, and GitHub Releases update checking.
+Nexora Pro is a Windows desktop utility with a PyWebView interface for game DNS configuration, evidence-based Internet diagnostics, connection monitoring, and GitHub Releases update checking.
 
-> **Network measurement note:** scans measure ICMP response times to configured addresses. They do not create a VPN/relay tunnel or measure the actual UDP route to game servers. Changing DNS does not guarantee lower in-game ping.
+> **Network measurement note:** the Internet optimizer separates local Gateway measurements, ICMP responses to multiple public destinations, TCP reachability checks, real UDP DNS queries, Wi-Fi signal strength, and network-adapter error counters. These measurements help identify likely fault domains, but they do not directly measure the live UDP route to a specific game server. Changing DNS may improve name resolution; it does not guarantee lower in-game ping or repair an ISP/router fault.
 
 ## Requirements
 
@@ -20,6 +20,20 @@ python nexora_net_optimizer.py
 ```
 
 On Windows, the app requests administrator approval once at startup for a small, separate DNS worker. The PyWebView / WebView2 interface remains unelevated, so browser rendering and normal UI tasks keep running with standard user privileges. DNS changes and cache flushing are sent over a local Windows named pipe to the already-authorized worker, without another UAC prompt for each action. The pipe is restricted to the original Windows account, rejects remote clients, and verifies the connecting process ID before accepting a request. If startup approval is cancelled, the dashboard still opens, but administrative DNS tools report that authorization is unavailable. The worker exits automatically when the app process exits.
+
+## Internet optimization
+
+The **بهینه‌سازی اینترنت** workspace runs an asynchronous, multi-layer diagnostic in a background worker so the PyWebView interface remains responsive.
+
+The report measures:
+- Local Gateway ICMP latency, jitter, and response loss separately from Internet destinations.
+- ICMP latency/loss to three independent public endpoints, plus TCP/443 reachability when all public ICMP probes fail. This helps avoid mistaking ICMP filtering for confirmed packet loss.
+- Actual UDP DNS queries to the configured resolvers and known public DNS pairs; a DNS replacement is suggested only when both addresses in the pair respond successfully and the measured primary is materially faster.
+- Wi-Fi signal/channel when the active adapter is wireless, and the change in Windows adapter packet-error/discard counters during the test.
+
+The app classifies local-link, Wi-Fi, adapter, probable upstream, DNS, and inconclusive/filtered-probe conditions separately. It does not claim that Windows can repair a congested router, weak radio coverage, a faulty cable, or ISP routing. For those cases the report gives evidence and practical next steps. A DNS recommendation is never applied automatically: the user must approve it, the recommendation must match the latest scan, and the existing elevated DNS worker performs the change. A fresh diagnostic is then run to measure the result.
+
+The diagnostic score summarizes the measured conditions in that scan; it is not a guarantee of game-server latency or an independent ISP quality certification.
 
 ## SMTP / OTP setup
 

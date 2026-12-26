@@ -29,6 +29,7 @@ from pathlib import Path
 from email.message import EmailMessage
 import webview
 import pystray
+from internet_optimizer import InternetOptimizer, DNS_PROFILES
 
 if getattr(sys, "frozen", False):
     BASE_DIR = os.path.dirname(sys.executable)
@@ -60,7 +61,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 DNS_REQUEST_DIR = Path(USER_DATA_DIR) / "dns_requests"
 DNS_PIPE_PREFIX = r"\\.\pipe\NexoraProDns"
@@ -971,9 +972,23 @@ def apply_privileged_dns_request(request_id: str) -> int:
 
 
 def get_adapter() -> str:
+    # Prefer the interface that owns the active IPv4 default route (the
+    # actual Internet path), not an unrelated Up virtual/VPN adapter.
+    script = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$config = Get-NetIPConfiguration |
+  Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address } |
+  Select-Object -First 1
+if ($config -and $config.InterfaceAlias) {
+  [string]$config.InterfaceAlias
+  exit 0
+}
+Get-NetAdapter |
+  Where-Object { $_.Status -eq 'Up' } |
+  Select-Object -First 1 -ExpandProperty Name
+"""
     res = run_hidden([
-        "powershell", "-NoProfile", "-Command",
-        "Get-NetAdapter | Where-Object {$_.Status -eq 'Up'} | Select-Object -First 1 -ExpandProperty Name",
+        "powershell", "-NoProfile", "-NonInteractive", "-Command", script,
     ], timeout=8)
     return res.stdout.strip() or "Wi-Fi"
 
@@ -1687,6 +1702,114 @@ HTML_UI = r"""<!DOCTYPE html>
     box-shadow: none !important;
   }
 
+  /* NEXORA 1.4.0 — evidence-based Internet optimization workspace */
+  .optimizer-page { gap:15px; align-content:start; }
+  .optimizer-hero {
+    position:relative; overflow:hidden; min-height:190px; padding:24px 27px;
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:22px;
+    border:1px solid rgba(250,204,21,.24);
+    background:radial-gradient(circle at 12% 18%,rgba(56,189,248,.13),transparent 30%),radial-gradient(circle at 87% 0%,rgba(250,204,21,.16),transparent 35%),linear-gradient(116deg,#141923,#0a0d13 72%);
+  }
+  .optimizer-hero-copy { position:relative; z-index:1; display:grid; gap:9px; max-width:790px; min-width:0; }
+  .optimizer-eyebrow { color:#e7c45b; font-size:9px; font-weight:950; letter-spacing:2.3px; }
+  .optimizer-hero h2 { margin:0; color:#fff7dc; font-size:25px; font-weight:950; }
+  .optimizer-hero p { margin:0; max-width:700px; color:#aab6c7; font-size:11px; line-height:2; }
+  .optimizer-actions { display:flex; flex-wrap:wrap; gap:9px; margin-top:5px; }
+  .optimizer-actions .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-width:154px; }
+  .optimizer-actions .btn svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .optimizer-cancel { display:none; }
+  .optimizer-orbit { flex:0 0 145px; width:145px; height:145px; border-radius:50%; display:grid; place-items:center; border:1px solid rgba(250,204,21,.23); background:radial-gradient(circle,rgba(250,204,21,.13),rgba(56,189,248,.045) 58%,transparent 68%); position:relative; }
+  .optimizer-orbit::before,.optimizer-orbit::after { content:""; position:absolute; border:1px solid rgba(56,189,248,.20); border-radius:50%; inset:12px; }
+  .optimizer-orbit::after { inset:27px; border-color:rgba(250,204,21,.21); }
+  .optimizer-orbit-core { z-index:1; width:65px; height:65px; border-radius:20px; display:grid; place-items:center; color:#ffe28b; background:linear-gradient(145deg,rgba(250,204,21,.22),rgba(56,189,248,.10)); border:1px solid rgba(250,204,21,.34); }
+  .optimizer-orbit-core svg { width:32px; height:32px; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round; }
+  .optimizer-progress-panel { display:none; flex:1 0 100%; width:100%; margin-top:3px; padding:12px 14px; border-radius:12px; border:1px solid rgba(250,204,21,.16); background:rgba(3,7,13,.52); gap:8px; }
+  .optimizer-progress-panel.active { display:grid; }
+  .optimizer-progress-head { display:flex; justify-content:space-between; align-items:center; gap:12px; color:#dce4ef; font-size:10px; }
+  .optimizer-progress-head strong { color:#f6d875; }
+  .optimizer-progress-value { color:#f6d875; direction:ltr; font-variant-numeric:tabular-nums; }
+  .optimizer-progress-track { height:6px; border-radius:20px; overflow:hidden; background:rgba(255,255,255,.09); }
+  .optimizer-progress-fill { height:100%; width:0; border-radius:20px; background:linear-gradient(90deg,#d49b20,#ffe58d,#42c5e9); transition:width .35s ease; }
+  .optimizer-progress-message { color:#8d9cb0; font-size:9px; line-height:1.7; }
+  .optimizer-overview-grid { display:grid; grid-template-columns:minmax(210px,.7fr) minmax(0,1.3fr); gap:13px; }
+  .optimizer-score-card,.optimizer-summary-card,.optimizer-panel { min-width:0; border:1px solid rgba(255,255,255,.08); border-radius:16px; background:linear-gradient(145deg,rgba(21,26,36,.98),rgba(10,13,19,.98)); }
+  .optimizer-score-card { padding:18px; display:grid; justify-items:center; align-content:center; gap:9px; text-align:center; }
+  .optimizer-score-ring { --score:0%; width:118px; height:118px; border-radius:50%; display:grid; place-items:center; background:conic-gradient(#42d6a0 var(--score),rgba(255,255,255,.09) 0); position:relative; }
+  .optimizer-score-ring.warning { background:conic-gradient(#fbbf24 var(--score),rgba(255,255,255,.09) 0); }
+  .optimizer-score-ring.critical { background:conic-gradient(#fb7185 var(--score),rgba(255,255,255,.09) 0); }
+  .optimizer-score-ring::before { content:""; position:absolute; inset:8px; border-radius:50%; background:#111720; border:1px solid rgba(255,255,255,.06); }
+  .optimizer-score-number { position:relative; z-index:1; color:#fff4ce; font-size:31px; font-weight:950; font-variant-numeric:tabular-nums; direction:ltr; }
+  .optimizer-score-label { color:#d8e0eb; font-size:12px; font-weight:900; }
+  .optimizer-score-caption { color:#7f8da1; font-size:9px; line-height:1.8; }
+  .optimizer-summary-card { padding:18px 20px; display:flex; flex-direction:column; justify-content:center; gap:10px; }
+  .optimizer-summary-kicker { color:#a7b2c2; font-size:9px; letter-spacing:1.5px; font-weight:900; }
+  .optimizer-summary-title { color:#f8fafc; font-size:17px; font-weight:950; }
+  .optimizer-summary-detail { color:#9aa8bb; font-size:10px; line-height:2; }
+  .optimizer-summary-foot { display:flex; flex-wrap:wrap; gap:7px; margin-top:3px; }
+  .optimizer-chip { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:99px; font-size:9px; font-weight:850; color:#d8e4f2; border:1px solid rgba(255,255,255,.09); background:rgba(255,255,255,.035); }
+  .optimizer-chip::before { content:""; width:6px; height:6px; border-radius:50%; background:#94a3b8; }
+  .optimizer-chip.good::before { background:#34d399; box-shadow:0 0 8px rgba(52,211,153,.65); }
+  .optimizer-chip.warning::before { background:#fbbf24; }
+  .optimizer-chip.critical::before { background:#fb7185; }
+  .optimizer-metrics-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+  .optimizer-metric-card { min-width:0; padding:14px 15px; border-radius:14px; background:linear-gradient(145deg,rgba(22,27,37,.98),rgba(11,14,20,.98)); border:1px solid rgba(255,255,255,.075); }
+  .optimizer-metric-label { color:#8492a6; font-size:9px; }
+  .optimizer-metric-value { color:#f5d875; font-size:20px; font-weight:950; direction:ltr; text-align:right; margin-top:6px; font-variant-numeric:tabular-nums; }
+  .optimizer-metric-sub { color:#748197; font-size:8px; margin-top:3px; line-height:1.7; }
+  .optimizer-detail-grid { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(260px,.8fr); gap:13px; align-items:stretch; }
+  .optimizer-panel { padding:17px; }
+  .optimizer-panel-heading { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:13px; }
+  .optimizer-panel-title { color:#f1f5f9; font-size:12px; font-weight:950; }
+  .optimizer-panel-subtitle { color:#77869b; font-size:9px; margin-top:3px; line-height:1.8; }
+  .optimizer-panel-mark { color:#e9c65e; border:1px solid rgba(250,204,21,.16); border-radius:8px; background:rgba(250,204,21,.055); padding:5px 8px; font-size:8px; letter-spacing:1.1px; font-weight:900; }
+  .optimizer-route-list { display:grid; gap:7px; }
+  .optimizer-route-row { display:grid; grid-template-columns:minmax(100px,1fr) repeat(3,minmax(56px,auto)); align-items:center; gap:8px; padding:10px; border-radius:10px; background:rgba(255,255,255,.025); border:1px solid rgba(255,255,255,.055); }
+  .optimizer-route-name { display:grid; gap:3px; min-width:0; }
+  .optimizer-route-name strong { color:#dce5f0; font-size:10px; }
+  .optimizer-route-name small { color:#748197; font-size:8px; direction:ltr; text-align:right; overflow-wrap:anywhere; }
+  .optimizer-route-stat { display:grid; gap:3px; text-align:center; }
+  .optimizer-route-stat strong { color:#f1d77d; font-size:10px; direction:ltr; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .optimizer-route-stat small { color:#6f7e91; font-size:8px; }
+  .optimizer-signal-card { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+  .optimizer-signal-item { padding:11px; border-radius:11px; border:1px solid rgba(255,255,255,.06); background:rgba(255,255,255,.025); min-width:0; }
+  .optimizer-signal-item span { display:block; color:#7f8da0; font-size:8px; }
+  .optimizer-signal-item strong { display:block; color:#e5edf7; font-size:12px; margin-top:5px; overflow-wrap:anywhere; }
+  .optimizer-findings { display:grid; gap:8px; }
+  .optimizer-finding { display:grid; grid-template-columns:8px minmax(0,1fr); gap:10px; padding:12px; border-radius:12px; border:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.025); }
+  .optimizer-finding-bar { width:5px; border-radius:8px; background:#34d399; }
+  .optimizer-finding.warning .optimizer-finding-bar { background:#fbbf24; }
+  .optimizer-finding.critical .optimizer-finding-bar { background:#fb7185; }
+  .optimizer-finding.info .optimizer-finding-bar { background:#60a5fa; }
+  .optimizer-finding-copy { display:grid; gap:4px; min-width:0; }
+  .optimizer-finding-copy strong { color:#e5edf7; font-size:10px; }
+  .optimizer-finding-copy p { margin:0; color:#8593a6; font-size:9px; line-height:1.8; }
+  .optimizer-recommendation { display:grid; gap:9px; padding:13px; border-radius:12px; border:1px solid rgba(250,204,21,.2); background:linear-gradient(135deg,rgba(250,204,21,.075),rgba(255,255,255,.015)); }
+  .optimizer-recommendation strong { color:#f6df98; font-size:11px; }
+  .optimizer-recommendation p { color:#a6b2c1; margin:0; font-size:9px; line-height:1.8; }
+  .optimizer-recommendation .btn { justify-self:start; font-size:10px; }
+  .optimizer-guidance-list { display:grid; gap:7px; }
+  .optimizer-guidance-item { display:grid; grid-template-columns:17px minmax(0,1fr); gap:8px; align-items:start; padding:10px; border:1px solid rgba(255,255,255,.06); border-radius:10px; background:rgba(255,255,255,.025); color:#aab7c7; font-size:9px; line-height:1.9; }
+  .optimizer-guidance-item::before { content:"✓"; display:grid; place-items:center; width:17px; height:17px; border-radius:50%; color:#122018; background:#66d7a4; font-size:10px; font-weight:950; }
+  .optimizer-empty { color:#77869a; border:1px dashed rgba(255,255,255,.12); border-radius:11px; padding:16px; text-align:center; font-size:9px; line-height:1.9; }
+  .optimizer-method-note { color:#748196; font-size:9px; line-height:1.95; padding:11px 13px; border-radius:11px; border:1px solid rgba(255,255,255,.055); background:rgba(255,255,255,.018); }
+  .optimizer-method-note strong { color:#c8d2df; }
+  @media(max-width:1050px) { .optimizer-overview-grid,.optimizer-detail-grid { grid-template-columns:1fr; } }
+  @media(max-width:780px) {
+    .optimizer-hero { padding:18px; }
+    .optimizer-orbit { flex-basis:95px; width:95px; height:95px; }
+    .optimizer-orbit-core { width:48px; height:48px; border-radius:15px; }
+    .optimizer-orbit-core svg { width:24px; height:24px; }
+    .optimizer-metrics-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .optimizer-route-row { grid-template-columns:minmax(95px,1fr) repeat(3,minmax(45px,auto)); gap:5px; padding:8px 6px; }
+  }
+  @media(max-width:560px) {
+    .optimizer-orbit { display:none; }
+    .optimizer-hero h2 { font-size:20px; }
+    .optimizer-route-row { grid-template-columns:minmax(0,1fr) repeat(3,auto); }
+    .optimizer-route-name small { font-size:7px; }
+    .optimizer-signal-card { grid-template-columns:1fr 1fr; }
+  }
+
 </style>
 </head>
 <body>
@@ -1711,6 +1834,10 @@ HTML_UI = r"""<!DOCTYPE html>
     <button class="nav active" data-title="DNS بازی‌ها" onclick="openTab('games', this)">
       <span class="nav-icon nav-icon-games"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5h11a4 4 0 0 1 3.8 5.2l-.7 2.2a2.5 2.5 0 0 1-4.1 1.1L14.7 16h-5.4l-1.8 2a2.5 2.5 0 0 1-4.1-1.1l-.7-2.2a4 4 0 0 1 3.8-5.2Z"/><path d="M8 12v4M6 14h4M16.5 13.2h.01M18.5 15.4h.01"/></svg></span>
       <span>DNS بازی‌ها</span>
+    </button>
+    <button class="nav" data-title="بهینه‌سازی اینترنت" onclick="openTab('optimizer', this)">
+      <span class="nav-icon nav-icon-optimizer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9a13 13 0 0 1 18 0M6.5 12.5a8 8 0 0 1 11 0M10 16a3 3 0 0 1 4 0M12 20h.01"/><path d="M18.5 3.5v4M16.5 5.5h4"/></svg></span>
+      <span>بهینه‌سازی اینترنت</span>
     </button>
     <button class="nav" data-title="تنظیمات" onclick="openTab('settings', this)">
       <span class="nav-icon nav-icon-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.8 2.8h4.4l.65 2.1c.55.2 1.06.49 1.53.85l2.13-.58 2.2 3.8-1.55 1.55c.08.54.08 1.1 0 1.64l1.55 1.55-2.2 3.8-2.13-.58c-.47.36-.98.65-1.53.85l-.65 2.1H9.8l-.65-2.1a7.3 7.3 0 0 1-1.53-.85l-2.13.58-2.2-3.8 1.55-1.55a6.3 6.3 0 0 1 0-1.64L3.29 8.97l2.2-3.8 2.13.58c.47-.36.98-.65 1.53-.85l.65-2.1Z"/><circle cx="12" cy="11.3" r="2.8"/></svg></span>
@@ -1863,6 +1990,108 @@ HTML_UI = r"""<!DOCTYPE html>
             <thead><tr><th>سرور</th><th>پینگ</th><th>جیتر</th><th>پکت‌لاس</th><th>اتصال</th></tr></thead>
             <tbody id="gameRows"><tr><td colspan="5" style="text-align:center;color:var(--muted);">یک بازی انتخاب کنید و اسکن را بزنید</td></tr></tbody>
           </table>
+        </div>
+      </div>
+
+      <div id="tab-optimizer" class="page optimizer-page">
+        <section class="card optimizer-hero">
+          <div class="optimizer-hero-copy">
+            <div class="optimizer-eyebrow">NEXORA NETWORK INTELLIGENCE · REAL DIAGNOSTICS</div>
+            <h2>بهینه‌سازی اینترنت</h2>
+            <p>تحلیل چندلایهٔ کارت شبکه، Gateway، مسیر اینترنت، پاسخ DNS و کیفیت Wi‑Fi برای پیدا کردن علت‌های واقعی پینگ ناپایدار و Packet Loss؛ بدون دستکاری کورکورانهٔ تنظیمات ویندوز.</p>
+            <div class="optimizer-actions">
+              <button id="internetOptimizerStartBtn" class="btn btn-gold" onclick="startInternetOptimization()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="5"/></svg>
+                شروع تحلیل هوشمند
+              </button>
+              <button id="internetOptimizerCancelBtn" class="btn optimizer-cancel" onclick="cancelInternetOptimization()">توقف بررسی</button>
+            </div>
+          </div>
+          <div class="optimizer-orbit" aria-hidden="true">
+            <div class="optimizer-orbit-core"><svg viewBox="0 0 24 24"><path d="M3 8a14 14 0 0 1 18 0M6.5 11.5a8.5 8.5 0 0 1 11 0M10 15a3.5 3.5 0 0 1 4 0"/><path d="M12 19h.01"/></svg></div>
+          </div>
+          <div id="internetOptimizerProgressPanel" class="optimizer-progress-panel">
+            <div class="optimizer-progress-head">
+              <strong id="internetOptimizerPhase">در حال آماده‌سازی</strong>
+              <span id="internetOptimizerProgressValue" class="optimizer-progress-value">0%</span>
+            </div>
+            <div class="optimizer-progress-track"><div id="internetOptimizerProgressFill" class="optimizer-progress-fill"></div></div>
+            <div id="internetOptimizerProgressMessage" class="optimizer-progress-message">در حال آماده‌سازی تست‌ها…</div>
+          </div>
+        </section>
+
+        <div class="optimizer-overview-grid">
+          <section class="optimizer-score-card">
+            <div class="optimizer-score-ring" id="internetOptimizerScoreRing">
+              <div class="optimizer-score-number" id="internetOptimizerScore">—</div>
+            </div>
+            <div class="optimizer-score-label">شاخص سلامت اتصال</div>
+            <div class="optimizer-score-caption">بر اساس اندازه‌گیری‌های همین نشست؛ نه امتیاز تبلیغاتی یا سرعت تخمینی</div>
+          </section>
+          <section class="optimizer-summary-card">
+            <div class="optimizer-summary-kicker">NETWORK HEALTH REPORT</div>
+            <div id="internetOptimizerSummary" class="optimizer-summary-title">هنوز تحلیلی اجرا نشده است</div>
+            <div id="internetOptimizerSummaryDetail" class="optimizer-summary-detail">برای تشخیص محل بروز مشکل، آزمون چندمرحله‌ای را اجرا کنید. نتیجه شامل شواهد هر مرحله و پیشنهاد اصلاح متناسب خواهد بود.</div>
+            <div class="optimizer-summary-foot">
+              <span id="internetOptimizerQualityChip" class="optimizer-chip">در انتظار بررسی</span>
+              <span id="internetOptimizerDurationChip" class="optimizer-chip">زمان تست: —</span>
+            </div>
+          </section>
+        </div>
+
+        <div class="optimizer-metrics-grid">
+          <div class="optimizer-metric-card"><div class="optimizer-metric-label">تأخیر Gateway</div><div class="optimizer-metric-value" id="internetOptimizerGatewayMetric">—</div><div class="optimizer-metric-sub" id="internetOptimizerGatewaySub">مسیر محلی تا مودم / روتر</div></div>
+          <div class="optimizer-metric-card"><div class="optimizer-metric-label">میانهٔ پینگ اینترنت</div><div class="optimizer-metric-value" id="internetOptimizerInternetMetric">—</div><div class="optimizer-metric-sub">میانهٔ مقصدهای عمومی پاسخ‌گو</div></div>
+          <div class="optimizer-metric-card"><div class="optimizer-metric-label">Packet Loss مشاهده‌شده</div><div class="optimizer-metric-value" id="internetOptimizerLossMetric">—</div><div class="optimizer-metric-sub">میانهٔ مقصدهای قابل اندازه‌گیری</div></div>
+          <div class="optimizer-metric-card"><div class="optimizer-metric-label">پاسخ DNS فعلی</div><div class="optimizer-metric-value" id="internetOptimizerDnsMetric">—</div><div class="optimizer-metric-sub">پرس‌وجوی واقعی UDP به Resolver</div></div>
+        </div>
+
+        <div class="optimizer-detail-grid">
+          <section class="optimizer-panel">
+            <div class="optimizer-panel-heading">
+              <div><div class="optimizer-panel-title">تحلیل مسیر و مقصدها</div><div class="optimizer-panel-subtitle">مقایسهٔ Gateway با چند مقصد مستقل اینترنت؛ برای تشخیص محل افت کیفیت</div></div>
+              <span class="optimizer-panel-mark">ROUTE TESTS</span>
+            </div>
+            <div id="internetOptimizerRouteList" class="optimizer-route-list">
+              <div class="optimizer-empty">نتایج مسیر پس از اجرای تحلیل در این قسمت نمایش داده می‌شود.</div>
+            </div>
+          </section>
+          <section class="optimizer-panel">
+            <div class="optimizer-panel-heading">
+              <div><div class="optimizer-panel-title">وضعیت رابط شبکه</div><div class="optimizer-panel-subtitle">کیفیت سیگنال و شمارندهٔ خطاهای خود کارت شبکه</div></div>
+              <span class="optimizer-panel-mark">LOCAL LINK</span>
+            </div>
+            <div class="optimizer-signal-card">
+              <div class="optimizer-signal-item"><span>کارت شبکه</span><strong id="internetOptimizerAdapter">—</strong></div>
+              <div class="optimizer-signal-item"><span>قدرت Wi‑Fi</span><strong id="internetOptimizerWifi">—</strong></div>
+              <div class="optimizer-signal-item"><span>کانال بی‌سیم</span><strong id="internetOptimizerChannel">—</strong></div>
+              <div class="optimizer-signal-item"><span>خطا / دورریزی حین تست</span><strong id="internetOptimizerAdapterErrors">—</strong></div>
+              <div class="optimizer-signal-item"><span>دسترسی TCP به اینترنت</span><strong id="internetOptimizerTcpReachability">—</strong></div>
+            </div>
+          </section>
+        </div>
+
+        <div class="optimizer-detail-grid">
+          <section class="optimizer-panel">
+            <div class="optimizer-panel-heading">
+              <div><div class="optimizer-panel-title">یافته‌های تشخیصی</div><div class="optimizer-panel-subtitle">هر مورد همراه با اندازه‌گیری و سطح اهمیت ثبت شده است</div></div>
+              <span class="optimizer-panel-mark">FINDINGS</span>
+            </div>
+            <div id="internetOptimizerFindings" class="optimizer-findings">
+              <div class="optimizer-empty">پس از اتمام تست، مشکلات محلی، مسیر اینترنت و DNS به‌صورت جداگانه نمایش داده می‌شوند.</div>
+            </div>
+          </section>
+          <section class="optimizer-panel">
+            <div class="optimizer-panel-heading">
+              <div><div class="optimizer-panel-title">اصلاح پیشنهادی</div><div class="optimizer-panel-subtitle">اقدام فقط پس از اندازه‌گیری و تأیید شما اجرا می‌شود</div></div>
+              <span class="optimizer-panel-mark">SAFE ACTIONS</span>
+            </div>
+            <div id="internetOptimizerRecommendation" class="optimizer-empty">هنوز اصلاحی پیشنهاد نشده است.</div>
+          </section>
+        </div>
+
+        <div class="optimizer-method-note">
+          <strong>نکتهٔ فنی:</strong> تست ICMP عمومی معادل مسیر سرور CS2 نیست و برخی روترها/ISPها پاسخ Ping را محدود می‌کنند. این ابزار آن وضعیت را با آزمون TCP تفکیک می‌کند. اگر افت بسته در سمت مودم، شلوغی Wi‑Fi یا مسیر ISP باشد، نرم‌افزار نمی‌تواند آن را با یک تنظیم ویندوزی حذف کند؛ در عوض محل محتمل مشکل و شواهد قابل پیگیری را نشان می‌دهد. تغییر DNS نیز معمولاً زمان پیدا کردن نام دامنه را بهبود می‌دهد، نه پینگ جریان بازیِ برقرارشده را.
         </div>
       </div>
 
@@ -2031,6 +2260,7 @@ HTML_UI = r"""<!DOCTYPE html>
       updateChecked = true;
       checkForUpdates(true);
     }
+    if (id === "optimizer") loadInternetOptimizationState();
   }
 
   async function toggleWindowMaximize() {
@@ -2660,6 +2890,272 @@ HTML_UI = r"""<!DOCTYPE html>
     }
   }
 
+  let internetOptimizerPollTimer = null;
+  let internetOptimizerPollBusy = false;
+  let internetOptimizerRenderedAt = null;
+
+  function optimizerText(value, suffix = "") {
+    if (value === null || value === undefined || value === "") return "—";
+    const number = Number(value);
+    return Number.isFinite(number) ? number.toFixed(1) + suffix : "—";
+  }
+
+  function optimizerSetText(id, value) {
+    const node = document.getElementById(id);
+    if (node) node.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+  }
+
+  function optimizerAppendStat(parent, value, label) {
+    const item = document.createElement("div");
+    item.className = "optimizer-route-stat";
+    const strong = document.createElement("strong");
+    strong.textContent = value;
+    const small = document.createElement("small");
+    small.textContent = label;
+    item.append(strong, small);
+    parent.appendChild(item);
+  }
+
+  function renderInternetOptimizerReport(report) {
+    if (!report || !report.ok) return;
+    const score = Math.max(0, Math.min(100, Number(report.score || 0)));
+    document.getElementById("internetOptimizerScore").textContent = String(score);
+    document.getElementById("internetOptimizerScoreRing").style.setProperty("--score", score + "%");
+    optimizerSetText("internetOptimizerSummary", report.summary || "تحلیل شبکه تکمیل شد");
+    optimizerSetText("internetOptimizerSummaryDetail",
+      report.findings && report.findings.length
+        ? report.findings.map(item => item.title).join(" · ")
+        : "وضعیت اتصال قابل قبول است");
+    const qualityLabels = {
+      good: ["پایدار", "good"],
+      degraded: ["نیازمند بررسی", "warning"],
+      poor: ["دارای اختلال", "critical"]
+    };
+    const quality = qualityLabels[report.quality] || ["نامشخص", ""];
+    document.getElementById("internetOptimizerScoreRing").className = "optimizer-score-ring " + quality[1];
+    const qualityChip = document.getElementById("internetOptimizerQualityChip");
+    qualityChip.textContent = quality[0];
+    qualityChip.className = "optimizer-chip " + quality[1];
+    optimizerSetText("internetOptimizerDurationChip", "زمان تست: " + optimizerText(report.duration_sec, " ثانیه"));
+
+    const gateway = report.gateway || {};
+    optimizerSetText("internetOptimizerGatewayMetric", optimizerText(gateway.avg_ms, " ms"));
+    const gatewaySub = gateway.status === "no_reply"
+      ? "Gateway به ICMP پاسخ نداد"
+      : gateway.status === "error" || gateway.status === "unavailable"
+        ? "اندازه‌گیری Gateway ناموفق بود"
+        : "Packet Loss: " + optimizerText(gateway.loss_pct, "%");
+    optimizerSetText("internetOptimizerGatewaySub", gatewaySub);
+    optimizerSetText("internetOptimizerInternetMetric", optimizerText(report.internet_median_ms, " ms"));
+    optimizerSetText("internetOptimizerLossMetric", optimizerText(report.packet_loss_median_pct, "%"));
+    const dnsRows = (report.dns_tests || []).filter(row => row.ok && row.rcode === 0);
+    const dnsBest = dnsRows.length ? Math.min(...dnsRows.map(row => Number(row.latency_ms))) : null;
+    optimizerSetText("internetOptimizerDnsMetric", optimizerText(dnsBest, " ms"));
+    optimizerSetText("internetOptimizerAdapter", report.adapter || "نامشخص");
+
+    const wifi = report.wifi || {};
+    optimizerSetText("internetOptimizerWifi",
+      wifi.signal_pct === null || wifi.signal_pct === undefined ? (wifi.is_wifi ? "دریافت نشد" : "کابلی / نامشخص") : Number(wifi.signal_pct) + "%");
+    optimizerSetText("internetOptimizerChannel", wifi.channel ? String(wifi.channel) : "—");
+    const adapterErrors = report.adapter_errors || {};
+    const errorCount = adapterErrors.available
+      ? Number(adapterErrors.rx_errors || 0) + Number(adapterErrors.tx_errors || 0)
+      : null;
+    const discardCount = adapterErrors.available
+      ? Number(adapterErrors.rx_discards || 0) + Number(adapterErrors.tx_discards || 0)
+      : null;
+    optimizerSetText("internetOptimizerAdapterErrors",
+      errorCount === null ? "پشتیبانی نشد" : errorCount + " / " + discardCount);
+    const tcpChecks = Array.isArray(report.tcp_checks) ? report.tcp_checks : [];
+    optimizerSetText("internetOptimizerTcpReachability",
+      tcpChecks.length
+        ? tcpChecks.filter(item => item.reachable).length + " از " + tcpChecks.length + " مقصد"
+        : "در این اسکن لازم نبود");
+
+    const routeList = document.getElementById("internetOptimizerRouteList");
+    routeList.replaceChildren();
+    const routes = [];
+    if (report.gateway_ip) routes.push({name:"Gateway", ip:report.gateway_ip, metric:gateway});
+    (report.internet || []).forEach(row => routes.push({name:row.name,ip:row.target,metric:row}));
+    if (!routes.length) {
+      routeList.innerHTML = '<div class="optimizer-empty">مقصد قابل اندازه‌گیری دریافت نشد.</div>';
+    } else {
+      routes.forEach(route => {
+        const metric = route.metric || {};
+        const line = document.createElement("div");
+        line.className = "optimizer-route-row";
+        const name = document.createElement("div");
+        name.className = "optimizer-route-name";
+        const strong = document.createElement("strong");
+        strong.textContent = route.name;
+        const small = document.createElement("small");
+        small.textContent = route.ip || "—";
+        name.append(strong, small);
+        line.appendChild(name);
+        const metricUnavailable = metric.status === "no_reply" || metric.status === "error" || metric.status === "unavailable";
+        optimizerAppendStat(line, metricUnavailable ? "—" : optimizerText(metric.avg_ms, " ms"), "میانگین");
+        optimizerAppendStat(line, metricUnavailable ? "—" : optimizerText(metric.jitter_ms, " ms"), "Jitter");
+        const lossValue = metric.status === "no_reply" ? "بدون پاسخ" :
+          metric.status === "error" || metric.status === "unavailable" ? "ناموفق" :
+          optimizerText(metric.loss_pct, "%");
+        optimizerAppendStat(line, lossValue, metricUnavailable ? "وضعیت ICMP" : "Packet Loss");
+        routeList.appendChild(line);
+      });
+    }
+
+    const findings = document.getElementById("internetOptimizerFindings");
+    findings.replaceChildren();
+    (report.findings || []).forEach(item => {
+      const row = document.createElement("div");
+      row.className = "optimizer-finding " + String(item.severity || "info");
+      const bar = document.createElement("span");
+      bar.className = "optimizer-finding-bar";
+      const copy = document.createElement("div");
+      copy.className = "optimizer-finding-copy";
+      const title = document.createElement("strong");
+      title.textContent = item.title || "یافتهٔ شبکه";
+      const detail = document.createElement("p");
+      detail.textContent = item.detail || "";
+      copy.append(title, detail);
+      row.append(bar, copy);
+      findings.appendChild(row);
+    });
+    if (!report.findings || !report.findings.length) {
+      findings.innerHTML = '<div class="optimizer-empty">موردی برای نمایش وجود ندارد.</div>';
+    }
+
+    const recommendation = document.getElementById("internetOptimizerRecommendation");
+    recommendation.replaceChildren();
+    const dns = report.dns_recommendation;
+    if (dns) {
+      const card = document.createElement("div");
+      card.className = "optimizer-recommendation";
+      const title = document.createElement("strong");
+      title.textContent = "DNS سریع‌تر در همین تست: " + dns.name;
+      const description = document.createElement("p");
+      description.textContent = "پاسخ DNS اصلی: " + optimizerText(dns.measured_primary_ms, " ms") +
+        " · DNS دوم نیز پاسخ معتبر داده است. " + (dns.reason || "") +
+        ". جایگزینی فقط با تأیید شما انجام می‌شود.";
+      const button = document.createElement("button");
+      button.className = "btn btn-gold";
+      button.textContent = "اعمال DNS پیشنهادی";
+      button.onclick = () => applyInternetDnsRecommendation(dns.profile_id, dns.name);
+      card.append(title, description, button);
+      recommendation.appendChild(card);
+    }
+
+    const guidance = Array.isArray(report.recommendations) ? report.recommendations : [];
+    if (guidance.length) {
+      const list = document.createElement("div");
+      list.className = "optimizer-guidance-list";
+      guidance.forEach(message => {
+        const item = document.createElement("div");
+        item.className = "optimizer-guidance-item";
+        item.textContent = String(message);
+        list.appendChild(item);
+      });
+      recommendation.appendChild(list);
+    }
+
+    if (!dns && !guidance.length) {
+      const empty = document.createElement("div");
+      empty.className = "optimizer-empty";
+      empty.textContent = "در این تست، تغییر یا اصلاح مشخصی پیشنهاد نشد. اگر مسیر بازی همچنان مشکل دارد، نتیجهٔ اختصاصی سرور بازی را نیز باید اندازه‌گیری کرد.";
+      recommendation.appendChild(empty);
+    }
+    internetOptimizerRenderedAt = report.measured_at || Date.now();
+  }
+
+  async function pollInternetOptimization() {
+    if (internetOptimizerPollBusy) return;
+    internetOptimizerPollBusy = true;
+    try {
+      const state = await window.pywebview.api.get_internet_optimization_status();
+      const panel = document.getElementById("internetOptimizerProgressPanel");
+      const progress = Math.max(0, Math.min(100, Number(state.progress || 0)));
+      const running = !!state.running;
+      panel.classList.toggle("active", running || !!state.result || !!state.error || state.phase === "cancelled");
+      document.getElementById("internetOptimizerProgressFill").style.width = progress + "%";
+      optimizerSetText("internetOptimizerProgressValue", progress + "%");
+      optimizerSetText("internetOptimizerPhase", state.phase === "complete" ? "تحلیل تکمیل شد" :
+        state.phase === "failed" ? "تحلیل ناموفق بود" :
+        state.phase === "cancelled" ? "تحلیل متوقف شد" : "در حال تحلیل شبکه");
+      optimizerSetText("internetOptimizerProgressMessage", state.error || state.message || "در حال بررسی…");
+      document.getElementById("internetOptimizerStartBtn").disabled = running;
+      document.getElementById("internetOptimizerCancelBtn").style.display = running ? "inline-flex" : "none";
+      if (!running && state.result) renderInternetOptimizerReport(state.result);
+      if (!running && internetOptimizerPollTimer) {
+        clearInterval(internetOptimizerPollTimer);
+        internetOptimizerPollTimer = null;
+        if (state.result) notify("تحلیل هوشمند اینترنت تکمیل شد");
+        else if (state.error) notify(state.error, true);
+        else if (state.phase === "cancelled") notify("تحلیل شبکه متوقف شد");
+      }
+    } catch (error) {
+      console.debug("Internet optimizer status is temporarily unavailable.", error);
+    } finally {
+      internetOptimizerPollBusy = false;
+    }
+  }
+
+  async function loadInternetOptimizationState() {
+    await pollInternetOptimization();
+  }
+
+  async function startInternetOptimization() {
+    const button = document.getElementById("internetOptimizerStartBtn");
+    if (button.disabled) return;
+    button.disabled = true;
+    document.getElementById("internetOptimizerProgressPanel").classList.add("active");
+    document.getElementById("internetOptimizerProgressFill").style.width = "1%";
+    optimizerSetText("internetOptimizerProgressValue", "1%");
+    optimizerSetText("internetOptimizerPhase", "در حال آماده‌سازی");
+    optimizerSetText("internetOptimizerProgressMessage", "در حال شروع سنجش Gateway، اینترنت و DNS…");
+    try {
+      const response = await window.pywebview.api.start_internet_optimization();
+      if (!response || !response.ok) {
+        button.disabled = false;
+        notify((response && response.msg) || "شروع تحلیل شبکه ناموفق بود", true);
+        return;
+      }
+      if (internetOptimizerPollTimer) clearInterval(internetOptimizerPollTimer);
+      internetOptimizerPollTimer = setInterval(pollInternetOptimization, 650);
+      await pollInternetOptimization();
+    } catch (error) {
+      button.disabled = false;
+      notify("ارتباط با موتور تحلیل اینترنت برقرار نشد", true);
+    }
+  }
+
+  async function cancelInternetOptimization() {
+    try {
+      const response = await window.pywebview.api.cancel_internet_optimization();
+      if (!response || !response.ok) notify((response && response.msg) || "توقف تحلیل انجام نشد", true);
+      else notify("درخواست توقف تحلیل ثبت شد");
+    } catch (error) {
+      notify("ارسال درخواست توقف تحلیل ناموفق بود", true);
+    }
+  }
+
+  async function applyInternetDnsRecommendation(profileId, profileName) {
+    const accepted = window.confirm(
+      "DNS کارت شبکه با " + profileName + " جایگزین می‌شود.\n" +
+      "این تغییر روی DNS فعلی و احتمالاً سرویس‌های نام دامنهٔ شبکه اثر دارد، اما تضمینی برای کاهش پینگ سرور بازی نیست. ادامه می‌دهید؟"
+    );
+    if (!accepted) return;
+    try {
+      const result = await window.pywebview.api.apply_internet_dns_recommendation(profileId);
+      if (!result || !result.ok) {
+        notify((result && result.msg) || "اعمال DNS پیشنهادی ناموفق بود", true);
+        return;
+      }
+      notify(result.msg || "DNS پیشنهادی اعمال شد؛ در حال سنجش دوباره…");
+      await startInternetOptimization();
+    } catch (error) {
+      notify("اعمال DNS پیشنهادی انجام نشد", true);
+    }
+  }
+
   async function checkForUpdates(silent = false) {
     const btn = document.getElementById("checkUpdateBtn");
     const status = document.getElementById("updateStatus");
@@ -2817,6 +3313,18 @@ class Api:
         self._native_window_handle = None
         self._shutdown_lock = threading.Lock()
         self._shutdown_started = False
+        self._internet_optimizer_lock = threading.Lock()
+        self._internet_optimizer_cancel = threading.Event()
+        self._internet_optimizer_thread = None
+        self._internet_optimizer_state = {
+            "running": False,
+            "progress": 0,
+            "phase": "idle",
+            "message": "برای تحلیل کیفیت اتصال، بررسی هوشمند را شروع کنید",
+            "result": None,
+            "error": "",
+            "updated_at": None,
+        }
         logging.info("Application API and startup assets initialized in %.2fs", time.perf_counter() - APP_START_TIME)
 
     def start_background_services(self):
@@ -3004,6 +3512,9 @@ class Api:
 
     def shutdown(self):
         """Idempotently stop background workers and release tray resources after the UI loop exits."""
+        optimizer_cancel = getattr(self, "_internet_optimizer_cancel", None)
+        if optimizer_cancel is not None:
+            optimizer_cancel.set()
         with self._shutdown_lock:
             if self._shutdown_started:
                 return False
@@ -3204,6 +3715,122 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
         except Exception as exc:
             logging.exception("Network diagnostics failed")
             return {"ok": False, "msg": f"عیب‌یابی شبکه ناموفق بود ({type(exc).__name__})"}
+
+    def _update_internet_optimizer_progress(self, update: dict):
+        """Publish progress from the worker without calling JavaScript from a Python worker thread."""
+        with self._internet_optimizer_lock:
+            self._internet_optimizer_state.update({
+                "phase": str(update.get("phase") or "working"),
+                "progress": max(0, min(100, int(update.get("progress") or 0))),
+                "message": str(update.get("message") or ""),
+                "updated_at": int(time.time()),
+            })
+
+    def _run_internet_optimizer_worker(self):
+        try:
+            self._update_internet_optimizer_progress({
+                "phase": "adapter", "progress": 3,
+                "message": "در حال خواندن وضعیت واقعی کارت شبکه…",
+            })
+            overview = self.network_overview()
+            if not overview.get("ok"):
+                raise RuntimeError(overview.get("msg") or "اطلاعات کارت شبکه دریافت نشد")
+
+            engine = InternetOptimizer(
+                command_runner=run_hidden,
+                progress_callback=self._update_internet_optimizer_progress,
+                cancel_event=self._internet_optimizer_cancel,
+            )
+            result = engine.diagnose(overview)
+            with self._internet_optimizer_lock:
+                self._internet_optimizer_state.update({
+                    "running": False,
+                    "progress": 100 if result.get("ok") else self._internet_optimizer_state.get("progress", 0),
+                    "phase": "cancelled" if result.get("cancelled") else ("complete" if result.get("ok") else "failed"),
+                    "message": result.get("msg") or result.get("summary") or "تحلیل شبکه تکمیل شد",
+                    "result": result if result.get("ok") else None,
+                    "error": "" if result.get("ok") or result.get("cancelled") else str(result.get("msg") or "تحلیل شبکه ناموفق بود"),
+                    "updated_at": int(time.time()),
+                })
+        except Exception as exc:
+            logging.exception("Internet optimization analysis failed")
+            with self._internet_optimizer_lock:
+                self._internet_optimizer_state.update({
+                    "running": False,
+                    "phase": "failed",
+                    "message": "تحلیل شبکه با خطا متوقف شد",
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "updated_at": int(time.time()),
+                })
+
+    def start_internet_optimization(self):
+        """Start the layered Internet diagnostic off the WebView/UI thread."""
+        if sys.platform != "win32":
+            return {"ok": False, "msg": "بهینه‌سازی اینترنت در حال حاضر فقط روی ویندوز در دسترس است"}
+        if not self._adapter_ready.wait(timeout=3.0):
+            return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ چند لحظه بعد دوباره تلاش کنید"}
+        with self._internet_optimizer_lock:
+            if self._internet_optimizer_state.get("running"):
+                return {"ok": False, "msg": "تحلیل شبکه از قبل در حال اجراست"}
+            self._internet_optimizer_cancel.clear()
+            self._internet_optimizer_state = {
+                "running": True,
+                "progress": 1,
+                "phase": "starting",
+                "message": "در حال آماده‌سازی تحلیل چندلایه شبکه…",
+                "result": None,
+                "error": "",
+                "updated_at": int(time.time()),
+            }
+            worker = threading.Thread(
+                target=self._run_internet_optimizer_worker,
+                name="NexoraInternetOptimizer",
+                daemon=True,
+            )
+            self._internet_optimizer_thread = worker
+            self._background_threads.append(worker)
+            worker.start()
+        return {"ok": True, "started": True, "msg": "تحلیل هوشمند اینترنت آغاز شد"}
+
+    def get_internet_optimization_status(self):
+        """Return a detached snapshot of optimizer progress and the latest measured report."""
+        with self._internet_optimizer_lock:
+            return json.loads(json.dumps(self._internet_optimizer_state, ensure_ascii=False))
+
+    def cancel_internet_optimization(self):
+        """Ask the current diagnostic worker to stop between bounded network probes."""
+        with self._internet_optimizer_lock:
+            if not self._internet_optimizer_state.get("running"):
+                return {"ok": False, "msg": "تحلیلی در حال اجرا نیست"}
+            self._internet_optimizer_cancel.set()
+            self._internet_optimizer_state["message"] = "درخواست توقف ثبت شد…"
+        return {"ok": True, "msg": "درخواست توقف تحلیل ثبت شد"}
+
+    def apply_internet_dns_recommendation(self, profile_id: str):
+        """Apply only a DNS pair measured and recommended by the most recent completed scan."""
+        if sys.platform != "win32":
+            return {"ok": False, "msg": "تغییر DNS فقط در ویندوز در دسترس است"}
+        with self._internet_optimizer_lock:
+            if self._internet_optimizer_state.get("running"):
+                return {"ok": False, "msg": "تا پایان تحلیل، امکان تغییر DNS وجود ندارد"}
+            result = self._internet_optimizer_state.get("result") or {}
+            recommendation = result.get("dns_recommendation") or {}
+        profile = DNS_PROFILES.get(str(profile_id or ""))
+        if not profile or recommendation.get("profile_id") != profile["id"]:
+            return {"ok": False, "msg": "پیشنهاد DNS معتبر یا مربوط به آخرین تحلیل نیست"}
+        measured_at = int(result.get("measured_at") or 0)
+        if not measured_at or time.time() - measured_at > 900:
+            return {"ok": False, "msg": "نتیجه تحلیل قدیمی است؛ ابتدا دوباره شبکه را بررسی کنید"}
+        if not is_admin() and _DNS_WORKER_START_ERROR:
+            return {"ok": False, "msg": _DNS_WORKER_START_ERROR}
+        applied = self.connect_dns(profile["name"], profile["primary"], profile["secondary"])
+        if applied.get("ok"):
+            self._connection_refresh_requested.set()
+            logging.info(
+                "Applied user-approved DNS recommendation %s after measured latency of %.1fms",
+                profile["id"], float(recommendation.get("measured_primary_ms") or 0),
+            )
+        return applied
 
     def _fetch_update_response(self, url, headers=None, timeout=18, max_bytes=1024 * 1024):
         """Fetch update metadata with bounded retries and useful transport diagnostics."""
