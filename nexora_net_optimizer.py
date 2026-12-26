@@ -1721,6 +1721,8 @@ HTML_UI = r"""<!DOCTYPE html>
   .optimizer-score-card,.optimizer-summary-card,.optimizer-panel { min-width:0; border:1px solid rgba(255,255,255,.08); border-radius:16px; background:linear-gradient(145deg,rgba(21,26,36,.98),rgba(10,13,19,.98)); }
   .optimizer-score-card { padding:18px; display:grid; justify-items:center; align-content:center; gap:9px; text-align:center; }
   .optimizer-score-ring { --score:0%; width:118px; height:118px; border-radius:50%; display:grid; place-items:center; background:conic-gradient(#42d6a0 var(--score),rgba(255,255,255,.09) 0); position:relative; }
+  .optimizer-score-ring.warning { background:conic-gradient(#fbbf24 var(--score),rgba(255,255,255,.09) 0); }
+  .optimizer-score-ring.critical { background:conic-gradient(#fb7185 var(--score),rgba(255,255,255,.09) 0); }
   .optimizer-score-ring::before { content:""; position:absolute; inset:8px; border-radius:50%; background:#111720; border:1px solid rgba(255,255,255,.06); }
   .optimizer-score-number { position:relative; z-index:1; color:#fff4ce; font-size:31px; font-weight:950; font-variant-numeric:tabular-nums; direction:ltr; }
   .optimizer-score-label { color:#d8e0eb; font-size:12px; font-weight:900; }
@@ -2912,6 +2914,7 @@ HTML_UI = r"""<!DOCTYPE html>
       poor: ["دارای اختلال", "critical"]
     };
     const quality = qualityLabels[report.quality] || ["نامشخص", ""];
+    document.getElementById("internetOptimizerScoreRing").className = "optimizer-score-ring " + quality[1];
     const qualityChip = document.getElementById("internetOptimizerQualityChip");
     qualityChip.textContent = quality[0];
     qualityChip.className = "optimizer-chip " + quality[1];
