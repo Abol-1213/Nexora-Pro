@@ -1127,22 +1127,21 @@ if ($isWifi) {{
 if ($fixAdapterPower) {{
   try {{
     $power = Get-NetAdapterPowerManagement -Name $name -ErrorAction Stop
-    if ($power.AllowComputerToTurnOffDevice -eq 'Enabled') {{
-      $power.AllowComputerToTurnOffDevice = 'Disabled'
-      $null = $power | Set-NetAdapterPowerManagement -NoRestart -ErrorAction Stop
+    if ($power.SelectiveSuspend -eq 'Enabled') {{
+      Disable-NetAdapterPowerManagement -Name $name -SelectiveSuspend -NoRestart -ErrorAction Stop | Out-Null
       $verify = Get-NetAdapterPowerManagement -Name $name -ErrorAction Stop
-      if ($verify.AllowComputerToTurnOffDevice -eq 'Disabled') {{
-        Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'applied' 'خاموش‌شدن خودکار کارت شبکه توسط ویندوز غیرفعال شد'
+      if ($verify.SelectiveSuspend -eq 'Disabled') {{
+        Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'applied' 'تعلیق انتخابی صرفه‌جویی انرژی برای کارت شبکه غیرفعال و دوباره بررسی شد'
       }} else {{
-        Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'failed' 'تغییر مدیریت انرژی کارت شبکه تأیید نشد'
+        Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'failed' 'تغییر تعلیق انتخابی پس از اجرا تأیید نشد'
       }}
-    }} elseif ($power.AllowComputerToTurnOffDevice -eq 'Disabled') {{
-      Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'already' 'خاموش‌شدن خودکار کارت شبکه از قبل غیرفعال بود'
+    }} elseif ($power.SelectiveSuspend -eq 'Disabled') {{
+      Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'already' 'تعلیق انتخابی کارت شبکه از قبل غیرفعال بود'
     }} else {{
-      Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'skipped' 'این کارت شبکه از این گزینه پشتیبانی نمی‌کند'
+      Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'skipped' 'این کارت شبکه از تعلیق انتخابی پشتیبانی نمی‌کند'
     }}
   }} catch {{
-    Add-OptimizerAction 'adapter_power' 'مدیریت انرژی کارت شبکه' 'skipped' 'تنظیم مدیریت انرژی برای این درایور در دسترس نبود'
+    Add-OptimizerAction 'adapter_power' 'تعلیق انتخابی کارت شبکه' 'skipped' 'تنظیم تعلیق انتخابی برای این درایور در دسترس نبود'
   }}
 }}
 
@@ -4335,10 +4334,16 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             result["optimization_failed_count"] = sum(
                 1 for item in actions if item.get("status") == "failed"
             )
-            result["dns_backup_available"] = any(
-                item.get("id") == "dns" and item.get("status") == "applied"
-                for item in actions
-            )
+            adapter_name = str(overview.get("adapter") or self.adapter or "")
+            dns_backup_path = Path(USER_DATA_DIR) / "internet_optimizer_dns_backup.json"
+            try:
+                dns_backup = json.loads(dns_backup_path.read_text(encoding="utf-8")) if dns_backup_path.is_file() else {}
+                persistent_dns_backup = isinstance(dns_backup.get("adapters"), dict) and isinstance(
+                    dns_backup["adapters"].get(adapter_name), dict
+                )
+            except (OSError, ValueError, json.JSONDecodeError):
+                persistent_dns_backup = False
+            result["dns_backup_available"] = persistent_dns_backup
             result["initial_findings"] = initial.get("findings") or []
             result.pop("recommendations", None)
             result.pop("measurement_note", None)
