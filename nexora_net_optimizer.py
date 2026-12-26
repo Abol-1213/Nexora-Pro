@@ -3967,38 +3967,200 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
             })
 
     def _run_internet_optimizer_worker(self):
+        """Diagnose, apply only measured safe Windows fixes, then verify the real result."""
         try:
+            def publish_scan_progress(update, start, span, phase):
+                value = start + int(max(0, min(100, int(update.get("progress") or 0))) * span / 100)
+                self._update_internet_optimizer_progress({
+                    "phase": phase,
+                    "progress": value,
+                    "message": str(update.get("message") or ""),
+                })
+
             self._update_internet_optimizer_progress({
                 "phase": "adapter", "progress": 3,
-                "message": "در حال خواندن وضعیت واقعی کارت شبکه…",
+                "message": "در حال شناسایی مسیر فعال اینترنت",
             })
             overview = self.network_overview()
             if not overview.get("ok"):
                 raise RuntimeError(overview.get("msg") or "اطلاعات کارت شبکه دریافت نشد")
 
-            engine = InternetOptimizer(
+            first_engine = InternetOptimizer(
                 command_runner=run_hidden,
-                progress_callback=self._update_internet_optimizer_progress,
+                progress_callback=lambda update: publish_scan_progress(update, 7, 42, "diagnosis"),
                 cancel_event=self._internet_optimizer_cancel,
             )
-            result = engine.diagnose(overview)
+            initial = first_engine.diagnose(overview)
+            if initial.get("cancelled") or self._internet_optimizer_cancel.is_set():
+                with self._internet_optimizer_lock:
+                    self._internet_optimizer_state.update({
+                        "running": False, "progress": 100, "phase": "cancelled",
+                        "message": "بررسی متوقف شد", "result": None, "error": "",
+                        "updated_at": int(time.time()),
+                    })
+                return
+            if not initial.get("ok"):
+                raise RuntimeError(initial.get("msg") or "اندازه‌گیری اولیه شبکه ناموفق بود")
+
+            def metric_snapshot(report):
+                gateway = report.get("gateway") or {}
+                dns_rows = [
+                    row for row in (report.get("dns_tests") or [])
+                    if row.get("ok") and row.get("rcode") == 0 and row.get("latency_ms") is not None
+                ]
+                dns_ms = min((float(row["latency_ms"]) for row in dns_rows), default=None)
+                return {
+                    "score": report.get("score"),
+                    "gateway_ms": gateway.get("avg_ms"),
+                    "internet_ms": report.get("internet_median_ms"),
+                    "packet_loss_pct": report.get("packet_loss_median_pct"),
+                    "dns_ms": round(dns_ms, 1) if dns_ms is not None else None,
+                }
+
+            before_metrics = metric_snapshot(initial)
+            finding_ids = {str(item.get("id") or "") for item in (initial.get("findings") or [])}
+            local_issue = bool(finding_ids & {"local_link_quality", "weak_wifi_signal", "adapter_errors"})
+            dns_issue = "dns_resolver_slow" in finding_ids
+            dns_profile = initial.get("dns_recommendation") or {}
+            profile_id = str(dns_profile.get("profile_id") or "")
+            is_wifi = bool((initial.get("wifi") or {}).get("is_wifi"))
+            actions = []
+
+            if self._internet_optimizer_cancel.is_set():
+                with self._internet_optimizer_lock:
+                    self._internet_optimizer_state.update({
+                        "running": False, "progress": 100, "phase": "cancelled",
+                        "message": "بررسی متوقف شد", "result": None, "error": "",
+                        "updated_at": int(time.time()),
+                    })
+                return
+
+            self._update_internet_optimizer_progress({
+                "phase": "optimizing", "progress": 56,
+                "message": "در حال اعمال تنظیمات امن و متناسب با نتیجه سنجش",
+            })
+            optimize_request = {
+                "action": "optimize",
+                "adapter": str(overview.get("adapter") or self.adapter or ""),
+                "is_wifi": is_wifi,
+                "fix_adapter_power": local_issue,
+                "flush_dns": dns_issue,
+                "repair_dns": bool(dns_issue and profile_id),
+                "dns_profile_id": profile_id,
+                "game_priority": True,
+            }
+            try:
+                if is_admin():
+                    optimize_result = _execute_dns_action(optimize_request)
+                else:
+                    optimize_result = self._launch_privileged_dns_request(optimize_request)
+                returned_actions = (optimize_result or {}).get("actions") or []
+                if isinstance(returned_actions, dict):
+                    returned_actions = [returned_actions]
+                if isinstance(returned_actions, list):
+                    actions.extend(item for item in returned_actions if isinstance(item, dict))
+                if not (optimize_result or {}).get("ok"):
+                    actions.append({
+                        "id": "windows_optimize",
+                        "title": "تنظیمات بهینه‌سازی ویندوز",
+                        "status": "failed",
+                        "detail": str((optimize_result or {}).get("msg") or "اجرای تنظیمات ویندوز ناموفق بود"),
+                    })
+            except Exception as exc:
+                logging.exception("Automatic network optimization request failed")
+                actions.append({
+                    "id": "windows_optimize",
+                    "title": "تنظیمات بهینه‌سازی ویندوز",
+                    "status": "failed",
+                    "detail": f"اجرای تنظیمات ویندوز ناموفق بود ({type(exc).__name__})",
+                })
+
+            if dns_issue and not profile_id:
+                actions.append({
+                    "id": "dns",
+                    "title": "DNS فعلی شبکه",
+                    "status": "skipped",
+                    "detail": "DNS مشکل داشت، اما هیچ جفت DNS جایگزین با پاسخ معتبر تأیید نشد؛ تنظیمات فعلی تغییر نکرد",
+                })
+            if self._internet_optimizer_cancel.is_set():
+                with self._internet_optimizer_lock:
+                    self._internet_optimizer_state.update({
+                        "running": False, "progress": 100, "phase": "cancelled",
+                        "message": "درخواست توقف ثبت شد", "result": None, "error": "",
+                        "updated_at": int(time.time()),
+                    })
+                return
+
+            self._update_internet_optimizer_progress({
+                "phase": "verifying", "progress": 63,
+                "message": "در حال سنجش دوباره اتصال پس از اعمال تنظیمات",
+            })
+            refreshed_overview = self.network_overview()
+            if not refreshed_overview.get("ok"):
+                refreshed_overview = overview
+            verify_engine = InternetOptimizer(
+                command_runner=run_hidden,
+                progress_callback=lambda update: publish_scan_progress(update, 64, 34, "verifying"),
+                cancel_event=self._internet_optimizer_cancel,
+            )
+            verified = verify_engine.diagnose(refreshed_overview)
+            if verified.get("cancelled") or self._internet_optimizer_cancel.is_set():
+                with self._internet_optimizer_lock:
+                    self._internet_optimizer_state.update({
+                        "running": False, "progress": 100, "phase": "cancelled",
+                        "message": "بررسی متوقف شد", "result": None, "error": "",
+                        "updated_at": int(time.time()),
+                    })
+                return
+            if not verified.get("ok"):
+                logging.warning("Post-optimization verification failed; preserving the initial measured report")
+                result = initial
+                result["verification_completed"] = False
+                result["optimization_summary"] = "تنظیمات اجرا شدند، اما اندازه‌گیری مجدد تکمیل نشد"
+                result["after_metrics"] = None
+                actions.append({
+                    "id": "verification",
+                    "title": "سنجش مجدد اتصال",
+                    "status": "failed",
+                    "detail": str(verified.get("msg") or "اندازه‌گیری مجدد ناموفق بود"),
+                })
+            else:
+                result = verified
+                result["verification_completed"] = True
+                result["after_metrics"] = metric_snapshot(verified)
+                result["optimization_summary"] = "عملیات ویندوز اجرا شد و نتیجه اتصال دوباره اندازه‌گیری شد"
+
+            result["before_metrics"] = before_metrics
+            result["optimization_actions"] = actions
+            result["optimization_attempted"] = True
+            result["optimization_applied_count"] = sum(
+                1 for item in actions if item.get("status") == "applied"
+            )
+            result["optimization_failed_count"] = sum(
+                1 for item in actions if item.get("status") == "failed"
+            )
+            result["initial_findings"] = initial.get("findings") or []
+            result.pop("recommendations", None)
+            result.pop("measurement_note", None)
+
             with self._internet_optimizer_lock:
                 self._internet_optimizer_state.update({
                     "running": False,
-                    "progress": 100 if result.get("ok") else self._internet_optimizer_state.get("progress", 0),
-                    "phase": "cancelled" if result.get("cancelled") else ("complete" if result.get("ok") else "failed"),
-                    "message": result.get("msg") or result.get("summary") or "تحلیل شبکه تکمیل شد",
-                    "result": result if result.get("ok") else None,
-                    "error": "" if result.get("ok") or result.get("cancelled") else str(result.get("msg") or "تحلیل شبکه ناموفق بود"),
+                    "progress": 100,
+                    "phase": "complete",
+                    "message": result.get("optimization_summary") or "بهینه‌سازی و سنجش مجدد انجام شد",
+                    "result": result,
+                    "error": "",
                     "updated_at": int(time.time()),
                 })
+            self._connection_refresh_requested.set()
         except Exception as exc:
             logging.exception("Internet optimization analysis failed")
             with self._internet_optimizer_lock:
                 self._internet_optimizer_state.update({
                     "running": False,
                     "phase": "failed",
-                    "message": "تحلیل شبکه با خطا متوقف شد",
+                    "message": "اجرای بهینه‌سازی شبکه با خطا متوقف شد",
                     "error": f"{type(exc).__name__}: {exc}",
                     "updated_at": int(time.time()),
                 })
