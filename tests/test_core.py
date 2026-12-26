@@ -469,6 +469,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("New-NetQosPolicy", script)
         self.assertIn("Get-NetQosPolicy", script)
         self.assertIn("PolicyStore PersistentStore", script)
+        self.assertIn("Disable-NetAdapterPowerManagement -Name $name -SelectiveSuspend -NoRestart", script)
 
     def test_restore_optimizer_dns_fails_closed_when_network_type_cannot_be_verified(self):
         import subprocess
