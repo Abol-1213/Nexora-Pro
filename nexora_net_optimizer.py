@@ -29,6 +29,7 @@ from pathlib import Path
 from email.message import EmailMessage
 import webview
 import pystray
+from internet_optimizer import InternetOptimizer, DNS_PROFILES
 
 if getattr(sys, "frozen", False):
     BASE_DIR = os.path.dirname(sys.executable)
@@ -60,7 +61,7 @@ def _resolve_database_path(base_dir: str, user_data_dir: str) -> str:
 
 
 DB_PATH = _resolve_database_path(BASE_DIR, USER_DATA_DIR)
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 GITHUB_REPO = "Abol-1213/Nexora-Pro"
 DNS_REQUEST_DIR = Path(USER_DATA_DIR) / "dns_requests"
 DNS_PIPE_PREFIX = r"\\.\pipe\NexoraProDns"
@@ -2817,6 +2818,18 @@ class Api:
         self._native_window_handle = None
         self._shutdown_lock = threading.Lock()
         self._shutdown_started = False
+        self._internet_optimizer_lock = threading.Lock()
+        self._internet_optimizer_cancel = threading.Event()
+        self._internet_optimizer_thread = None
+        self._internet_optimizer_state = {
+            "running": False,
+            "progress": 0,
+            "phase": "idle",
+            "message": "برای تحلیل کیفیت اتصال، بررسی هوشمند را شروع کنید",
+            "result": None,
+            "error": "",
+            "updated_at": None,
+        }
         logging.info("Application API and startup assets initialized in %.2fs", time.perf_counter() - APP_START_TIME)
 
     def start_background_services(self):
@@ -3004,6 +3017,7 @@ class Api:
 
     def shutdown(self):
         """Idempotently stop background workers and release tray resources after the UI loop exits."""
+        self._internet_optimizer_cancel.set()
         with self._shutdown_lock:
             if self._shutdown_started:
                 return False
@@ -3204,6 +3218,122 @@ $dns = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ErrorActio
         except Exception as exc:
             logging.exception("Network diagnostics failed")
             return {"ok": False, "msg": f"عیب‌یابی شبکه ناموفق بود ({type(exc).__name__})"}
+
+    def _update_internet_optimizer_progress(self, update: dict):
+        """Publish progress from the worker without calling JavaScript from a Python worker thread."""
+        with self._internet_optimizer_lock:
+            self._internet_optimizer_state.update({
+                "phase": str(update.get("phase") or "working"),
+                "progress": max(0, min(100, int(update.get("progress") or 0))),
+                "message": str(update.get("message") or ""),
+                "updated_at": int(time.time()),
+            })
+
+    def _run_internet_optimizer_worker(self):
+        try:
+            self._update_internet_optimizer_progress({
+                "phase": "adapter", "progress": 3,
+                "message": "در حال خواندن وضعیت واقعی کارت شبکه…",
+            })
+            overview = self.network_overview()
+            if not overview.get("ok"):
+                raise RuntimeError(overview.get("msg") or "اطلاعات کارت شبکه دریافت نشد")
+
+            engine = InternetOptimizer(
+                command_runner=run_hidden,
+                progress_callback=self._update_internet_optimizer_progress,
+                cancel_event=self._internet_optimizer_cancel,
+            )
+            result = engine.diagnose(overview)
+            with self._internet_optimizer_lock:
+                self._internet_optimizer_state.update({
+                    "running": False,
+                    "progress": 100 if result.get("ok") else self._internet_optimizer_state.get("progress", 0),
+                    "phase": "cancelled" if result.get("cancelled") else ("complete" if result.get("ok") else "failed"),
+                    "message": result.get("msg") or result.get("summary") or "تحلیل شبکه تکمیل شد",
+                    "result": result if result.get("ok") else None,
+                    "error": "" if result.get("ok") or result.get("cancelled") else str(result.get("msg") or "تحلیل شبکه ناموفق بود"),
+                    "updated_at": int(time.time()),
+                })
+        except Exception as exc:
+            logging.exception("Internet optimization analysis failed")
+            with self._internet_optimizer_lock:
+                self._internet_optimizer_state.update({
+                    "running": False,
+                    "phase": "failed",
+                    "message": "تحلیل شبکه با خطا متوقف شد",
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "updated_at": int(time.time()),
+                })
+
+    def start_internet_optimization(self):
+        """Start the layered Internet diagnostic off the WebView/UI thread."""
+        if sys.platform != "win32":
+            return {"ok": False, "msg": "بهینه‌سازی اینترنت در حال حاضر فقط روی ویندوز در دسترس است"}
+        if not self._adapter_ready.wait(timeout=3.0):
+            return {"ok": False, "msg": "کارت شبکه هنوز شناسایی نشده است؛ چند لحظه بعد دوباره تلاش کنید"}
+        with self._internet_optimizer_lock:
+            if self._internet_optimizer_state.get("running"):
+                return {"ok": False, "msg": "تحلیل شبکه از قبل در حال اجراست"}
+            self._internet_optimizer_cancel.clear()
+            self._internet_optimizer_state = {
+                "running": True,
+                "progress": 1,
+                "phase": "starting",
+                "message": "در حال آماده‌سازی تحلیل چندلایه شبکه…",
+                "result": None,
+                "error": "",
+                "updated_at": int(time.time()),
+            }
+            worker = threading.Thread(
+                target=self._run_internet_optimizer_worker,
+                name="NexoraInternetOptimizer",
+                daemon=True,
+            )
+            self._internet_optimizer_thread = worker
+            self._background_threads.append(worker)
+            worker.start()
+        return {"ok": True, "started": True, "msg": "تحلیل هوشمند اینترنت آغاز شد"}
+
+    def get_internet_optimization_status(self):
+        """Return a detached snapshot of optimizer progress and the latest measured report."""
+        with self._internet_optimizer_lock:
+            return json.loads(json.dumps(self._internet_optimizer_state, ensure_ascii=False))
+
+    def cancel_internet_optimization(self):
+        """Ask the current diagnostic worker to stop between bounded network probes."""
+        with self._internet_optimizer_lock:
+            if not self._internet_optimizer_state.get("running"):
+                return {"ok": False, "msg": "تحلیلی در حال اجرا نیست"}
+            self._internet_optimizer_cancel.set()
+            self._internet_optimizer_state["message"] = "درخواست توقف ثبت شد…"
+        return {"ok": True, "msg": "درخواست توقف تحلیل ثبت شد"}
+
+    def apply_internet_dns_recommendation(self, profile_id: str):
+        """Apply only a DNS pair measured and recommended by the most recent completed scan."""
+        if sys.platform != "win32":
+            return {"ok": False, "msg": "تغییر DNS فقط در ویندوز در دسترس است"}
+        with self._internet_optimizer_lock:
+            if self._internet_optimizer_state.get("running"):
+                return {"ok": False, "msg": "تا پایان تحلیل، امکان تغییر DNS وجود ندارد"}
+            result = self._internet_optimizer_state.get("result") or {}
+            recommendation = result.get("dns_recommendation") or {}
+        profile = DNS_PROFILES.get(str(profile_id or ""))
+        if not profile or recommendation.get("profile_id") != profile["id"]:
+            return {"ok": False, "msg": "پیشنهاد DNS معتبر یا مربوط به آخرین تحلیل نیست"}
+        measured_at = int(result.get("measured_at") or 0)
+        if not measured_at or time.time() - measured_at > 900:
+            return {"ok": False, "msg": "نتیجه تحلیل قدیمی است؛ ابتدا دوباره شبکه را بررسی کنید"}
+        if not is_admin() and _DNS_WORKER_START_ERROR:
+            return {"ok": False, "msg": _DNS_WORKER_START_ERROR}
+        applied = self.connect_dns(profile["name"], profile["primary"], profile["secondary"])
+        if applied.get("ok"):
+            self._connection_refresh_requested.set()
+            logging.info(
+                "Applied user-approved DNS recommendation %s after measured latency of %.1fms",
+                profile["id"], float(recommendation.get("measured_primary_ms") or 0),
+            )
+        return applied
 
     def _fetch_update_response(self, url, headers=None, timeout=18, max_bytes=1024 * 1024):
         """Fetch update metadata with bounded retries and useful transport diagnostics."""
