@@ -2570,9 +2570,12 @@ class Api:
 
     def exit_application(self):
         """Request full shutdown without calling WebView2 from the tray worker thread."""
-        if self._allow_exit:
-            return True
         self._allow_exit = True
+        if not self._post_native_window_close():
+            # Keep the tray menu and background services available so Exit can be retried.
+            self._allow_exit = False
+            return False
+
         self._connection_stop.set()
         self._connection_refresh_requested.set()
         if self.tray_icon:
@@ -2580,7 +2583,7 @@ class Api:
                 self.tray_icon.stop()
             except Exception:
                 logging.exception("Could not stop the system tray icon")
-        return self._post_native_window_close()
+        return True
 
     def game_art_fallback(self, key):
         fallbacks = {
