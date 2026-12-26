@@ -469,14 +469,6 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
                 "action": "upstream",
             })
             recommendations.append("در زمان بروز مشکل، دانلود/آپلودهای هم‌زمان را متوقف و تست را تکرار کنید؛ اگر Packet Loss در چند مقصد همچنان وجود داشت، خروجی این گزارش را برای ISP ارسال کنید.")
-        elif len(loss_rows) == 1:
-            findings.append({
-                "id": "single_route_loss",
-                "severity": "info",
-                "title": "افت پاسخ در یک مقصد دیده شد",
-                "detail": "فقط یک مقصد عمومی پاسخ ناقص داد؛ ممکن است محدودیت ICMP یا مشکل همان مسیر باشد. برای تأیید، تست را در زمان دیگری تکرار کنید.",
-                "action": "",
-            })
         elif len(jitter_rows) >= 2 and not gateway_degraded:
             median_jitter = round(statistics.median(float(row["jitter_ms"]) for row in jitter_rows), 1)
             findings.append({
@@ -487,6 +479,14 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
                 "action": "upstream",
             })
             recommendations.append("برای بررسی نوسان، دانلود و آپلود هم‌زمان و همگام‌سازی ابری را موقتاً متوقف و اسکن را تکرار کنید؛ نتیجه را با اتصال کابلی مقایسه کنید. DNS معمولاً Jitter مسیر را برطرف نمی‌کند.")
+        elif len(loss_rows) == 1:
+            findings.append({
+                "id": "single_route_loss",
+                "severity": "info",
+                "title": "افت پاسخ در یک مقصد دیده شد",
+                "detail": "فقط یک مقصد عمومی پاسخ ناقص داد؛ ممکن است محدودیت ICMP یا مشکل همان مسیر باشد. برای تأیید، تست را در زمان دیگری تکرار کنید.",
+                "action": "",
+            })
         elif len(elevated_rows) >= 2 and not gateway_degraded:
             median_latency = round(statistics.median(float(row["avg_ms"]) for row in elevated_rows), 1)
             findings.append({
@@ -729,7 +729,7 @@ $s = Get-NetAdapterStatistics -Name $name -ErrorAction Stop
             summary = "اتصال در آزمون‌های فعلی پایدار است"
         elif any(item["id"] in ("local_link_quality", "weak_wifi_signal", "adapter_errors") for item in findings):
             summary = "بخش محلی شبکه نیاز به بررسی دارد"
-        elif any(item["id"] in ("upstream_packet_loss", "upstream_latency", "internet_probe_unavailable") for item in findings):
+        elif any(item["id"] in ("upstream_packet_loss", "upstream_latency", "upstream_jitter", "internet_probe_unavailable") for item in findings):
             summary = "نشانه‌هایی از مشکل یا محدودیت در مسیر اینترنت دیده شد"
         elif any(item["id"] == "dns_resolver_slow" for item in findings):
             summary = "پاسخ‌گویی DNS نیاز به اصلاح دارد"
