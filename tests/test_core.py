@@ -141,8 +141,11 @@ class CoreTests(unittest.TestCase):
         self.assertIn(".custom-titlebar { direction: ltr !important;", html)
         self.assertIn(".custom-titlebar .window-actions { direction: ltr;", html)
 
-    def test_adapter_detection_and_network_overview_have_timeouts(self):
-        self.assertIn("timeout=8", inspect.getsource(app.get_adapter))
+    def test_adapter_detection_prefers_default_route_and_has_timeouts(self):
+        adapter_source = inspect.getsource(app.get_adapter)
+        self.assertIn("IPv4DefaultGateway", adapter_source)
+        self.assertIn("InterfaceAlias", adapter_source)
+        self.assertIn("timeout=8", adapter_source)
         self.assertIn("timeout=10", inspect.getsource(app.Api.network_overview))
 
     def test_single_instance_guard_is_present(self):
