@@ -1117,6 +1117,14 @@ Pakete: Gesendet = 4, Empfangen = 2, Verloren = 2 (50% Verlust)
         fallback.assert_called_once()
         self.assertEqual(fallback.call_args.args[1:], (18, 1024))
 
+    def test_updater_schannel_fallback_rehashes_completed_download(self):
+        source = inspect.getsource(app.Api._download_update_worker)
+        fallback = source.index("self._download_update_with_schannel(")
+        rehash = source.index("downloaded_file.read(1024 * 1024)", fallback)
+        verify = source.index("digest_calc.hexdigest()", rehash)
+        self.assertLess(fallback, rehash)
+        self.assertLess(rehash, verify)
+
     def test_updater_schannel_fallback_keeps_certificate_verification_enabled(self):
         source = inspect.getsource(app.Api._fetch_update_response_with_schannel)
         self.assertIn('"--proto"', source)
