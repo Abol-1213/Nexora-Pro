@@ -972,9 +972,23 @@ def apply_privileged_dns_request(request_id: str) -> int:
 
 
 def get_adapter() -> str:
+    # Prefer the interface that owns the active IPv4 default route (the
+    # actual Internet path), not an unrelated Up virtual/VPN adapter.
+    script = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$config = Get-NetIPConfiguration |
+  Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address } |
+  Select-Object -First 1
+if ($config -and $config.InterfaceAlias) {
+  [string]$config.InterfaceAlias
+  exit 0
+}
+Get-NetAdapter |
+  Where-Object { $_.Status -eq 'Up' } |
+  Select-Object -First 1 -ExpandProperty Name
+"""
     res = run_hidden([
-        "powershell", "-NoProfile", "-Command",
-        "Get-NetAdapter | Where-Object {$_.Status -eq 'Up'} | Select-Object -First 1 -ExpandProperty Name",
+        "powershell", "-NoProfile", "-NonInteractive", "-Command", script,
     ], timeout=8)
     return res.stdout.strip() or "Wi-Fi"
 
